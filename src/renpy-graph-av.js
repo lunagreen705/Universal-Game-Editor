@@ -4,13 +4,15 @@
 const FORMAT='uge-renpy-graph-av',TICK_MS=50,MAX_NODE_BYTES=A.MAX_GRAPH_BYTES,MAX_IMAGE=8*1024*1024,MAX_MEDIA=32*1024*1024,MAX_DIM=8192,MAX_PIXELS=16*1024*1024;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),ascii=(b,n,t)=>[...t].every((c,i)=>b[n+i]===c.charCodeAt(0)),read32=(b,i)=>b[i]*16777216+b[i+1]*65536+b[i+2]*256+b[i+3],encoder=new TextEncoder();
 function neededMedia(p){return [...new Set(p.scenes.flatMap(s=>s.pages.flatMap(pg=>pg.cues.filter(c=>c.type==='sprite.set').map(c=>c.asset))))].sort();}
+const crcTable=Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
+function crc32(b,start,end){let c=0xffffffff;for(let i=start;i<end;i++)c=(c>>>8)^crcTable[(c^b[i])&255];return (c^0xffffffff)>>>0;}
 function pngInfo(b){
  if(b.length<45||!D.signatureMatches('asset.png',b.subarray(0,64))||read32(b,8)!==13||!ascii(b,12,'IHDR'))return null;
  const w=read32(b,16),h=read32(b,20);
  if(w<1||h<1||w>MAX_DIM||h>MAX_DIM||w*h>MAX_PIXELS)return null;
  let p=8,idat=false,done=false;
  while(p+12<=b.length){const len=read32(b,p),end=p+12+len;
-  if(end>b.length||ascii(b,p+4,'acTL')||ascii(b,p+4,'fcTL')||ascii(b,p+4,'fdAT'))return null;
+  if(end>b.length||crc32(b,p+4,end-4)!==read32(b,end-4)||ascii(b,p+4,'acTL')||ascii(b,p+4,'fcTL')||ascii(b,p+4,'fdAT'))return null;
   if(ascii(b,p+4,'IDAT'))idat=true;
   if(ascii(b,p+4,'IEND')){if(len!==0||end!==b.length)return null;done=true;break;}
   p=end;
@@ -140,7 +142,7 @@ function compile(p,options={}){
  const original=r.slice(start,end),body=original.split('\n').slice(1).filter((line,i,all)=>i<all.length-1).map(line=>'        '+line).join('\n');
  const story=body.replace('ysize (300 if display["type"] == "choice" else 450)','ysize (220 if display["type"] == "choice" else 360)').replace('                    xfill True','                    xfill True');
  r=r.slice(0,start)+'            if tab == "story":\n                hbox:\n                    spacing 12\n                    use uge_graph_av_stage(av_stage)\n                    vbox:\n                        xsize 455\n'+story+'\n'+r.slice(end);
- const oldRevision=A.buildGraph(stripped(p)).revision;
+ const oldRevision=JSON.parse(base['game/uge_graph.json']).revision;
  const shell=base['game/uge_graph_shell.rpy'].replace(oldRevision,graph.revision).replaceAll('Universal Game Editor Narrative Graph','Universal Game Editor Visual Narrative Graph').replace('UGE-graph1','UGE-graph-av1');
  const out={'game/uge_graph.json':JSON.stringify(graph),'game/uge_graph_runtime.rpy':r,'game/uge_graph_shell.rpy':shell,'README.txt':'Isolated RenPy Visual Narrative Graph. Exact authored RPG/interaction/state routes with precomputed 50ms visual PNG sprite/camera/transition frames. No audio or free-player commands. Extract into a new folder; SDK not included. Native wall-clock animation and screen fit are approximate.\n'};
  for(const m of media)out['game/'+m.path]=m.bytes;

@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const C=require('../src/core.js'),D=require('../src/direction.js'),A=require('../src/renpy-graph-av.js'),I=require('../src/interaction.js');
 const {fixture:base,expected}=require('./renpy-graph.test.cjs');
-const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=','base64'));
+const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaPj/HwAEggJ/59habAAAAABJRU5ErkJggg==','base64'));
 function fixture(){
  const p=base(),start=p.scenes[0].pages[0],merge=p.scenes[1].pages[0],end=p.scenes[2].pages[0];
  p.assets=[{id:'bg',name:'Synthetic pixel',kind:'image',path:'art/bg.png',status:'approved',notes:''}];
@@ -29,7 +29,7 @@ function run(){
  const p=fixture(),before=JSON.stringify(p),pre=A.preflight(p,{media});assert.deepEqual(pre.errors,[]);const g=A.buildGraph(p,{media});assert.equal(g.format,'uge-renpy-graph-av');
  const ab=frames(p,g,'ab'),ba=frames(p,g,'ba');assert.equal(ab[2].avFrames.length,5);assert.notEqual(ab[2].avFrames[0].camera.x,ab[2].avFrames[4].camera.x);assert.equal(ab[4].avFrames[0].sprites.length,0);assert.equal(ab[2].position.rpg.actors.hero.coins,45);assert.equal(ba[2].position.rpg.actors.hero.coins,50);
  const files=A.compile(p,{media});assert.equal(JSON.stringify(p),before);assert.deepEqual(files['game/uge_media/bg.png'],png);assert(files['game/uge_graph_runtime.rpy'].includes('timer 0.05 repeat True'));assert(files['game/uge_graph_shell.rpy'].includes(g.revision));
- const changed=new Uint8Array(png);changed[45]^=1;assert.notEqual(A.buildGraph(p,{media:[{...media[0],bytes:changed}]}).revision,g.revision);
+ const changed=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43/D/PwAIfgN+VfwVfQAAAABJRU5ErkJggg==','base64'));assert.notEqual(A.buildGraph(p,{media:[{...media[0],bytes:changed}]}).revision,g.revision);
  assert.throws(()=>A.compile(p),/缺少/);assert.throws(()=>A.compile(p,{media:[{...media[0],mime:'image/jpeg'}]}),/MIME/);assert.throws(()=>A.compile(p,{media:[{...media[0],bytes:png.subarray(0,20)}]}),/PNG/);
  const bad=(fn,re)=>{const x=fixture();fn(x);assert.throws(()=>A.compile(x,{media}),re);};
  bad(x=>x.scenes[1].pages[0].cues[0].durationMs=175,/50ms/);bad(x=>x.scenes[0].pages[0].cues.push({id:'stop',type:'audio.stop',at:0,channel:'bgm'}),/音訊/);
