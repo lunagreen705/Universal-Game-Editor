@@ -1,0 +1,43 @@
+name: Universal Editor QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Core and catalog regression
+        run: node --test tests/core.test.cjs tests/catalog.test.cjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install pinned testing dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/uge-test"
+          "$RUNNER_TEMP/uge-test/bin/python" -m pip install --disable-pip-version-check playwright==1.62.0
+          if ! "$RUNNER_TEMP/uge-test/bin/python" -m playwright install --with-deps chromium; then
+            npm install --prefix "$RUNNER_TEMP/uge-browser" --ignore-scripts --no-audit --no-fund @sparticuz/chromium@158.0.1
+            cd "$RUNNER_TEMP/uge-browser"
+            location=$(node --input-type=module -e 'import chromium from "@sparticuz/chromium";console.log(await chromium.executablePath())')
+            test -x "$location"
+            echo "CHROMIUM_PATH=$location" >> "$GITHUB_ENV"
+          fi
+      - name: Real offline browser
+        run: '"$RUNNER_TEMP/uge-test/bin/python" tests/browser_test.py'
