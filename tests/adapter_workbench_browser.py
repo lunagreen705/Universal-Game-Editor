@@ -7,11 +7,15 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     d=Path(t);exe=os.environ.get('CHROMIUM_PATH');b=p.chromium.launch(**({'executable_path':exe} if exe else {}),args=['--no-sandbox'])
     page=b.new_context(offline=True,accept_downloads=True).new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept());page.goto((root/'index.html').as_uri())
     page.locator('#preflightAdapters').click();page.wait_for_function("document.querySelector('#adapterReport').textContent.includes('Unity')")
-    result=json.loads(page.locator('#adapterReport').inner_text());assert set(result)=={'Web','RenPy','RenPy Graph','Godot','Godot AV','Godot Timed','Unity','Unreal'} and all(not x['errors'] for x in result.values()),result
-    for button,expected in [('godot','project.godot'),('godotTimed','timed_main.gd'),('unity','ProjectSettings/ProjectVersion.txt'),('unreal','UniversalNarrative.uproject'),('renpyPackage','game/generated.rpy'),('renpyGraph','game/uge_graph_runtime.rpy')]:
+    result=json.loads(page.locator('#adapterReport').inner_text());assert set(result)=={'Web','RenPy','RenPy Graph','RenPy Graph AV','Godot','Godot AV','Godot Timed','Godot Timed Audio','Unity','Unreal'} and all(not x['errors'] for x in result.values()),result
+    for button,expected in [('godot','project.godot'),('godotTimed','timed_main.gd'),('godotTimedAudio','timed_audio_main.gd'),('unity','ProjectSettings/ProjectVersion.txt'),('unreal','UniversalNarrative.uproject'),('renpyPackage','game/generated.rpy'),('renpyGraph','game/uge_graph_runtime.rpy'),('renpyGraphAV','game/uge_graph_runtime.rpy')]:
         with page.expect_download() as x:page.locator('#'+button).click()
-        out=d/(button+'.zip');x.value.save_as(out)
+        out=d/(button+'.zip');x.value.save_as(out);assert page.locator('#lastDownload').get_attribute('download')==x.value.suggested_filename
         with zipfile.ZipFile(out) as z:assert expected in z.namelist() and z.testzip() is None,(button,z.namelist())
+    # Browser may rate-limit bulk synthetic downloads within one origin.
+    # A new offline context exercises the three media exports as a separate workflow.
+    page.context.close()
+    page=b.new_context(offline=True,accept_downloads=True).new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept());page.goto((root/'index.html').as_uri())
     page.locator('#addAsset').click()
     f=page.locator('#assets label').filter(has_text='專案相對路徑').locator('input');f.fill('art/demo.png');f.press('Tab')
     page.locator('#assets label').filter(has_text='審核狀態').locator('select').select_option('approved')
@@ -30,4 +34,4 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     godotav=d/'godot-av.zip';x.value.save_as(godotav)
     with zipfile.ZipFile(godotav) as z:assert 'av_main.gd' in z.namelist() and any('.png' in name for name in z.namelist()) and z.testzip() is None
     assert not errors,errors;b.close()
-print('OK author export: eight adapter preflights, seven engine ZIP modes, embedded approved image for Web, RenPy and Godot AV.')
+print('OK author export: ten adapter preflights, nine engine ZIP modes, embedded approved image for Web, RenPy and Godot AV.')
