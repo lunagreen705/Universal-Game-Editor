@@ -56,4 +56,7 @@ jobs:
           "$RUNNER_TEMP/uge-test/bin/python" tests/reader_ui_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/interaction_workbench_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/sprite_audit_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/web-player-commands-browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/author_extensions_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/editor_package.py
+          python tests/renpy_graph_native.py --parity-only

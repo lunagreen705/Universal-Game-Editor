@@ -113,8 +113,7 @@ assert.deepEqual(K.importSave(r,rGodot,{sourceGraph:rGraph}).checkpoint,rc);
 assert.deepEqual(W.createRuntime(r).load(K.exportSave(r,K.importSave(r,rGodot,{sourceGraph:rGraph}).checkpoint,'web')),rc.position);
 const rGraphData=JSON.parse(rGraph),tamperedR=C.clone(rGraphData);tamperedR.nodes[tamperedR.entry].position.rpg.rng=0;
 assert.throws(()=>K.importSave(r,rGodot,{sourceGraph:JSON.stringify(tamperedR)}),/不一致/);
-assert.throws(()=>K.exportSave(r,rc,'unity'),/不支援/);
-assert.throws(()=>K.exportSave(r,rc,'unreal'),/不支援/);
+for(const engine of ['unity','unreal']){const raw=K.exportSave(r,rc,engine),artifact=engine==='unity'?U.compile(r)['Assets/Resources/UGEStory.json']:N.compile(r)['Content/UGE/story.uge'];assert.deepEqual(K.importSave(r,raw,{sourceGraph:artifact}).checkpoint,rc);}
 const editedR=C.clone(r);editedR.scenes[0].pages[0].text='改稿';const rr=K.reviewTextRevision(r,editedR,rc);
 assert.deepEqual(K.recoverTextRevision(r,editedR,rc,{reviewed:true,sourceRevision:rr.sourceRevision,targetRevision:rr.targetRevision}).position.rpg,rc.position.rpg);
 
@@ -126,7 +125,7 @@ assert.deepEqual(K.importSave(t,ts,{sourceGraph:tArtifact}).checkpoint,tc);
 const badArtifact=JSON.parse(tArtifact);badArtifact.tables[0].rows[0].values.line='改動';
 assert.throws(()=>K.importSave(t,ts,{sourceGraph:JSON.stringify(badArtifact)}),/不一致/);
 const changedTable=C.clone(t);changedTable.tables[0].rows[0].values.line='改動';assert.throws(()=>K.importSave(changedTable,ts,{currentGraph:true}),/版本/);
-assert.throws(()=>K.exportSave(t,tc,'unity'),/不支援/);assert.throws(()=>K.exportSave(t,tc,'unreal'),/不支援/);
+for(const engine of ['unity','unreal']){const raw=K.exportSave(t,tc,engine),artifact=engine==='unity'?U.compile(t)['Assets/Resources/UGEStory.json']:N.compile(t)['Content/UGE/story.uge'];assert.deepEqual(K.importSave(t,raw,{sourceGraph:artifact}).checkpoint,tc);}
 assert.deepEqual(K.importSave(t,K.exportSave(t,tc,'web')).checkpoint,tc);
 
 // Web embedded media revision is verified against exact supplied bytes.

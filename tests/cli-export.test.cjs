@@ -46,7 +46,7 @@ try{
   const generated=fs.readFileSync(html,'utf8');
   assert(generated.startsWith('<!doctype html>'));assert(generated.includes('中文離線試玩'));
   const packages={
-    renpy:'game/generated.rpy',godot:'project.godot','godot-av':'av_main.gd',
+    renpy:'game/generated.rpy','renpy-graph':'game/uge_graph_runtime.rpy',godot:'project.godot','godot-av':'av_main.gd',
     unity:'ProjectSettings/ProjectVersion.txt',unreal:'UniversalNarrative.uproject'
   };
   for(const [engine,expected] of Object.entries(packages)){

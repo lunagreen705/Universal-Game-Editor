@@ -26,3 +26,7 @@ const runtimeFactorySource = R.portableRuntime.toString();
 `node --test tests/rpg.test.cjs tests/rpg-portable.test.cjs`
 
 額外的可攜測試於無 require／DOM／fetch／module 且禁止動態程式碼產生的獨立 Node VM 執行相同函式本文。比較原生及隔離執行實例的資料驗證、種子、交易、裝備、消耗、地區、行動順序、擲骰、戰鬥、存檔重載及錯誤拒絕（包括操作前輸入內容不變）。實際瀏覽器或各遊戲引擎整合由其 adapter 端另行驗收。
+
+## 0.10 可選職業／獎勵／技能成長
+
+相同可信工廠同時包含可選 `rpg.progression` 的規則與靜態檢查；新增 `progressionEmpty`、`progressionActionValid`、`knownSkills`、`describeProgression`。可選設定 absent/null 不改變原 JSON 形狀；啟用時 progression 狀態隨原 RPG 進度一起保存。隔離 VM 回歸另外測試了里程碑 XP 成長、固定授權獎勵、技能學習支付、戰鬥冷卻、無效交易拒絕及 JSON 重播一致性。詳細 schema 與動作語義見 [rpg.md](rpg.md)。

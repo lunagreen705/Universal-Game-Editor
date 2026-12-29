@@ -32,7 +32,7 @@ function actionValid(action,ctx,validId){
  default:return false;
  }
 }
-function validate(p,{validId,scenes,pages,choices,rules,interactionBindings}){
+function validate(p,{validId,scenes,pages,choices,rules,interactionBindings,progressionActionValid}){
  const errors=[],err=x=>errors.push(x);
  if(!Object.hasOwn(p,'events'))return errors;
  if(!Array.isArray(p.events)||p.events.length>LIMIT)return ['事件清單無效／超限（最多 '+LIMIT+' 個）'];
@@ -51,7 +51,7 @@ function validate(p,{validId,scenes,pages,choices,rules,interactionBindings}){
   if(Object.hasOwn(e,'rpgActions')){
    if(!isRecord(p.rpg))err('事件 RPG 動作需先啟用 RPG：'+where);
    if(!Array.isArray(e.rpgActions)||e.rpgActions.length>64)err('事件 RPG 動作清單無效／超限：'+where);
-   else for(let i=0;i<e.rpgActions.length;i++)if(!actionValid(e.rpgActions[i],rpgIndex,validId))err('事件 RPG 動作資料無效：'+where+' / '+(i+1));
+   else for(let i=0;i<e.rpgActions.length;i++)if(!(['grant_reward','learn_skill'].includes(e.rpgActions[i]?.type)?progressionActionValid?.(e.rpgActions[i]):actionValid(e.rpgActions[i],rpgIndex,validId)))err('事件 RPG 動作資料無效：'+where+' / '+(i+1));
   }
   for(const [field,validator] of [['interactionWhen','conditions'],['interactionActions','actions']]){
    if(!Object.hasOwn(e,field))continue;

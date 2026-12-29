@@ -52,11 +52,17 @@ if (!errors.length) {
 ## 敘事互動與作者指定的台詞語氣
 
 - 內嵌與核心相同的 `UGEInteraction.portableRuntime`。當專案啟用 `p.interaction`，選項及事件的 `interactionWhen` 與普通 `when` 均須成立。事件按作者宣告順序執行：先套用普通台詞／選項效果，再逐個事件判斷條件與一次觸發，套用該事件普通效果、所有 RPG 動作、最後所有敘事互動動作；完整成功才標示一次事件已觸發。後續事件可檢查剛才修改後的互動狀態。
-- 互動動作為作者資料：取得留痕、設定旗標、揭露／收集證物、控制詞彙檢索、閱讀已找到紀錄、解鎖筆記、寫入／修訂作者安排的手記等。只能由作者設計好的場次／頁面／選項事件觸發，不提供額外自由文字搜尋、寫筆記控制或繞過條件的任意玩家操作。預檢拒絕路線上的失敗互動交易和非法欄位／引用；混合 RPG 與互動事件失敗也不得部分提交。
+- 互動動作為作者資料：取得留痕、設定旗標、揭露／收集證物、控制詞彙檢索、閱讀已找到紀錄、解鎖筆記、寫入／修訂作者安排的手記等。原本由作者設計好的場次／頁面／選項事件觸發；0.10 起若作者另外宣告 `playerCommands` 頁面權限，則可使用受控的直接搜尋／閱讀／手記操作，不允許繞過核心條件或任意其他指令。預檢拒絕路線上的失敗互動交易和非法欄位／引用；混合 RPG 與互動事件失敗也不得部分提交。
 - 台詞沿用原頁發言角色，按目前狀態呈現 `Core.dialogue`／互動核心的第一個符合作者條件的語氣與留痕變體；沒有符合時使用原正文。不猜測、不生成新台詞，不永久修改原稿。
 - 「敘事互動紀錄」面板只使用 `Interaction.view` 的投影：已取得的留痕順序、推導語氣分數、已揭露／收集證物、已找到紀錄標題（尚未閱讀者不顯示正文）、已解鎖筆記、個人手記和已執行檢索歷史。不顯示原始互動旗標、未揭露／未找到／未解鎖內容，或作者內部事件名稱。
 - 倒帶及匯入存檔重演作者動作與條件，包含 RPG／互動的交互流程；互動面板和台詞在同一步應完全一致。不使用玩家自行填入的互動狀態。
 - **資料可見性警告**：面板的條件性揭露是遊戲介面規則，不是加密。離線 HTML 必須包含完整作者資料供重播，因此讀者若自行檢查 HTML 原始碼仍可看到未揭露內容；不應放入私密或需真正保密的資料。
+
+## 0.10 頁面限定直接玩家命令
+
+作者可使用 [玩家命令契約](player-commands.md) 宣告指定台詞頁容許的搜尋、閱讀、撰寫／修訂手記操作。Web 會在該頁呈現相應控制、暫停自動／跳讀、寫入同一路線命令紀錄；其他位置一律拒絕。新狀態可更新條件台詞和之後的選項，保留 RPG/普通變數及頁入場事件、不重啟同頁演出。回退恢復每條玩家命令前完整狀態。
+
+具有授權頁時 Web 存檔使用 `uge-web-save` v2（同版本 v1 advance-only 可轉換）；沒有授權頁仍保持原 v1 null/字串路線。動態作者資料預檢保留已知作者事件失敗與掃描超限阻擋，作者-only 死路/不可達明列動態未證明警告；不聲稱自由輸入的所有路線已驗證。非支援播放器不得遺失玩家命令。
 
 ## 唯讀型別資料圖鑑
 
@@ -74,7 +80,7 @@ if (!errors.length) {
 - `UGEWeb.compile(project, options?) -> string`；遇 errors 時拋錯。整合工作台時建議先顯示 warnings，確保作者能看到未抵達場次及不嵌入的清冊項目。
 - `UGEWeb.createRuntime(project, options?)`：供 Node/回歸使用，提供 `snapshot()`、`advance(choiceId|null)`、`options()`、`view()`、`rollback()`、`restart()`、`serialize()`、`load(jsonString)`、`direction()`、`directionAt(ms)`、`rpgState()`、`rpgLog()`、`interactionView()` 與 `dialogue()`，以及 `backlog()`（當前路線已到達頁面的角色、正文、變體及位置）、`route()` 與 `routeLength()`。讀取 API 回傳獨立資料快照，不能改變玩家狀態。它與輸出 HTML 共用同一個固定 runtime 函式，中立 core 是預檢及語義對照來源，演出使用同一份 `UGEDirection.portableRuntime`，RPG 使用同一份 `UGERPG.portableRuntime`，敘事互動則使用 `UGEInteraction.portableRuntime`。
 
-瀏覽器工作台應在 core、direction、RPG 與 interaction 後載入 `src/web-adapter.js`。輸出按鈕下載 compile 回傳的文字並使用 `.html` 副檔名，不需額外外部使用者程式。
+瀏覽器工作台應在 core、direction、RPG、interaction 與 player-commands 後載入 `src/web-adapter.js`。輸出按鈕下載 compile 回傳的文字並使用 `.html` 副檔名，不需額外外部使用者程式。
 
 ## 驗收
 

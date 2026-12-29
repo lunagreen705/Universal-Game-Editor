@@ -3,18 +3,29 @@
 (function(root,f){const api=f(typeof module==='object'?require('./godot-adapter.js'):root.UGEGodot);if(typeof module==='object')module.exports=api;else root.UGEUnity=api;})(globalThis,function(G){
 'use strict';
 const MAX_NODES=G.MAX_NODES,MAX_BYTES=G.MAX_GRAPH_BYTES,MAX_HISTORY=G.MAX_HISTORY;
-function preflight(p){if(p?.interaction!=null||(Array.isArray(p?.events)&&p.events.some(e=>e&&(Object.hasOwn(e,'interactionWhen')||Object.hasOwn(e,'interactionActions'))))||(Array.isArray(p?.scenes)&&p.scenes.some(s=>Array.isArray(s?.choices)&&s.choices.some(c=>c&&Object.hasOwn(c,'interactionWhen')))))return {errors:['此 Unity 轉接器尚不支援敘事互動。'],warnings:[]};if(p?.rpg!=null||Object.hasOwn(p||{},'rpgSeed')||(Array.isArray(p?.events)&&p.events.some(e=>e&&Object.hasOwn(e,'rpgActions')))||p?.tables?.length)return {errors:['此 Unity 轉接器尚不支援 RPG 或資料表。'],warnings:[]};
+function preflight(p){
  const v=G.preflight(p),label=s=>s.replaceAll('Godot','Unity');
  return {errors:v.errors.map(label),warnings:v.warnings.map(label)};
 }
+function tableDto(t){
+ const types=new Map(t.columns.map(c=>[c.id,c.type]));
+ return {id:t.id,name:t.name,columns:t.columns,rows:t.rows.map(r=>({id:r.id,cells:Object.entries(r.values).map(([column,value])=>({
+  column,type:types.get(column),isNull:value===null,
+  ...(value===null?{}:types.get(column)==='int'?{intValue:value}:types.get(column)==='bool'?{boolValue:value}:{stringValue:value})
+ }))}))};
+}
+function interactionDto(v){return {...v,toneScores:Object.entries(v.toneScores).map(([id,value])=>({id,value}))};}
 function buildGraph(p){
  const v=preflight(p);if(v.errors.length)throw Error(v.errors.join('\n'));
  let base;try{base=G.buildGraph(p);}catch(e){throw Error(e.message.replaceAll('Godot','Unity'));}
- // Unity JsonUtility uses field DTO arrays rather than arbitrary dictionaries.
- // Position is an exact JSON snapshot (not reconstructed after serialization).
- const graph={schema:1,format:'uge-unity-graph',projectId:base.projectId,title:base.title,revision:base.revision,entry:base.entry,
- nodes:Object.entries(base.nodes).map(([id,n])=>({id,snapshotJson:JSON.stringify(n.position),stateJson:JSON.stringify(n.position.state),firedJson:JSON.stringify(n.position.firedEvents),display:n.display,edges:n.edges}))};
- if(new TextEncoder().encode(JSON.stringify(graph)).length>MAX_BYTES)throw Error('Unity 狀態圖超過 24 MB，拒絕不完整匯出');
+ // JsonUtility uses DTO arrays rather than arbitrary dictionaries. Position remains
+ // the exact JSON snapshot for native save bridges; no reconstructed game state.
+ const encoder=new TextEncoder();let bytes=0;const bounded=x=>{bytes+=encoder.encode(JSON.stringify(x)).length;if(bytes>MAX_BYTES)throw Error('Unity 狀態圖超過 24 MB，拒絕不完整匯出');return x;};
+ const nodes=Object.entries(base.nodes).map(([id,n])=>bounded({id,snapshotJson:JSON.stringify(n.position),stateJson:JSON.stringify(n.position.state),firedJson:JSON.stringify(n.position.firedEvents),display:n.display,edges:n.edges,
+ ...(n.position.rpg!==undefined?{rpgJson:JSON.stringify(n.position.rpg)}:{}),
+ ...(n.interactionView!==undefined?{hasInteraction:true,interactionView:interactionDto(n.interactionView)}:{})}));
+ const graph={schema:1,format:'uge-unity-graph',projectId:base.projectId,title:base.title,revision:base.revision,entry:base.entry,nodes,...(base.tables?{tables:base.tables.map(t=>bounded(tableDto(t)))}:{})};
+ if(encoder.encode(JSON.stringify(graph)).length>MAX_BYTES)throw Error('Unity 狀態圖超過 24 MB，拒絕不完整匯出');
  return graph;
 }
 const RUNTIME=`// Generated Unity narrative transport. Author text and state remain JSON data.
@@ -25,14 +36,47 @@ using UnityEngine;
 namespace UGE {
     [Serializable] public sealed class GraphData {
         public int schema; public string format, projectId, title, revision, entry;
-        public NodeData[] nodes;
+        public NodeData[] nodes; public TableData[] tables;
     }
     [Serializable] public sealed class DisplayData { public string type, speaker, text, sceneTitle; }
     [Serializable] public sealed class EdgeData { public string action, label, target; }
     [Serializable] public sealed class NodeData {
-        public string id, snapshotJson, stateJson, firedJson;
+        public string id, snapshotJson, stateJson, firedJson, rpgJson;
+        public bool hasInteraction; public InteractionData interactionView;
         public DisplayData display;
         public EdgeData[] edges;
+    }
+    // Typed, readonly authored catalog data. Absent cells have no DTO; nullable
+    // cells retain an explicit flag. No dynamic JSON object deserialization.
+    [Serializable] public sealed class ColumnData { public string id, name, type, table; public bool required; }
+    [Serializable] public sealed class CellData {
+        public string column, type, stringValue;
+        public bool isNull, boolValue;
+        public long intValue;
+        public string ValueText() {
+            if (isNull) return "null";
+            if (type == "int") return intValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (type == "bool") return boolValue ? "true" : "false";
+            return stringValue ?? "";
+        }
+    }
+    [Serializable] public sealed class RowData { public string id; public CellData[] cells; }
+    [Serializable] public sealed class TableData { public string id, name; public ColumnData[] columns; public RowData[] rows; }
+    [Serializable] public sealed class TableInfo { public string id, name; public int rowCount; public ColumnData[] columns; }
+    // Only the core's current visible interaction view is used for player UI.
+    [Serializable] public sealed class TraceData { public string id, name, character; }
+    [Serializable] public sealed class ScoreData { public string id; public int value; }
+    [Serializable] public sealed class EvidenceData { public string id, title, text; public bool collected; }
+    [Serializable] public sealed class RecordData { public string id, title, text; public bool read; }
+    [Serializable] public sealed class NoteData { public string id, title, text; }
+    [Serializable] public sealed class QueryData { public string[] tokens, records; }
+    [Serializable] public sealed class InteractionData {
+        public TraceData[] traceOrder;
+        public ScoreData[] toneScores;
+        public EvidenceData[] evidence;
+        public RecordData[] records;
+        public NoteData[] notes, journal;
+        public QueryData[] queries;
     }
     [Serializable] public sealed class SaveData {
         public int schema; public string format, projectId, revision;
@@ -45,6 +89,7 @@ namespace UGE {
         public const int MaxSaveBytes = 1048576;
         private readonly GraphData graph;
         private readonly Dictionary<string, NodeData> nodes = new Dictionary<string, NodeData>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TableData> tables = new Dictionary<string, TableData>(StringComparer.Ordinal);
         private List<string> route = new List<string>();
         public string Error { get; private set; } = "";
         public string Title { get { return graph.title; } }
@@ -66,7 +111,7 @@ namespace UGE {
             foreach (NodeData n in graph.nodes) {
                 if (n == null || String.IsNullOrEmpty(n.id) || nodes.ContainsKey(n.id) || n.snapshotJson == null || n.stateJson == null || n.firedJson == null ||
                     n.display == null || n.display.sceneTitle == null || n.display.speaker == null || n.display.text == null ||
-                    n.edges == null || Array.IndexOf(new [] {"page","choice","continue","end"}, n.display.type) < 0)
+                    (n.hasInteraction && n.interactionView==null) || n.edges == null || Array.IndexOf(new [] {"page","choice","continue","end"}, n.display.type) < 0)
                     throw new ArgumentException("Invalid narrative node");
                 if ((n.display.type == "end") != (n.edges.Length == 0))
                     throw new ArgumentException("Invalid ending edge count");
@@ -82,10 +127,75 @@ namespace UGE {
                         throw new ArgumentException("Invalid graph action");
                 }
             }
+            foreach (TableData t in graph.tables ?? new TableData[0]) {
+                if (t == null || String.IsNullOrEmpty(t.id) || String.IsNullOrEmpty(t.name) || tables.ContainsKey(t.id) || t.columns == null || t.columns.Length > 64 || t.rows == null || t.rows.Length > 10000)
+                    throw new ArgumentException("Invalid table");
+                var columns = new Dictionary<string, ColumnData>(StringComparer.Ordinal);
+                foreach (ColumnData c in t.columns) {
+                    if (c == null || String.IsNullOrEmpty(c.id) || String.IsNullOrEmpty(c.name) || columns.ContainsKey(c.id) ||
+                        Array.IndexOf(new [] {"string","int","bool","asset","character","row"}, c.type) < 0)
+                        throw new ArgumentException("Invalid table column");
+                    columns.Add(c.id,c);
+                }
+                var rows = new HashSet<string>(StringComparer.Ordinal);
+                foreach (RowData row in t.rows) {
+                    if (row == null || String.IsNullOrEmpty(row.id) || !rows.Add(row.id) || row.cells == null)
+                        throw new ArgumentException("Invalid table row");
+                    var used = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (CellData cell in row.cells) {
+                        ColumnData spec;
+                        if (cell == null || cell.column == null || !columns.TryGetValue(cell.column,out spec) || cell.type != spec.type || !used.Add(cell.column) ||
+                            (cell.isNull && spec.required) || (!cell.isNull && cell.type=="int" && (cell.intValue < -9007199254740991L || cell.intValue > 9007199254740991L)))
+                            throw new ArgumentException("Invalid table cell");
+                    }
+                    foreach (ColumnData spec in columns.Values) if (spec.required && !used.Contains(spec.id)) throw new ArgumentException("Required cell missing");
+                }
+                tables.Add(t.id,t);
+            }
             Restart();
         }
         // Return DTO copy, not mutable internal node references.
         public NodeData Current() { return JsonUtility.FromJson<NodeData>(JsonUtility.ToJson(nodes[route[route.Count-1]])); }
+        public string RpgStateJson() { return nodes[route[route.Count-1]].rpgJson; }
+        public InteractionData CurrentInteraction() {
+            NodeData current=nodes[route[route.Count-1]];
+            if(!current.hasInteraction)return null;
+            InteractionData v=current.interactionView;
+            return v==null?null:JsonUtility.FromJson<InteractionData>(JsonUtility.ToJson(v));
+        }
+        public string InteractionSummary() {
+            InteractionData v=CurrentInteraction(); if(v==null) return "";
+            var lines=new List<string>();
+            foreach(TraceData t in v.traceOrder??new TraceData[0]) if(t!=null) lines.Add("留痕："+t.name);
+            foreach(ScoreData score in v.toneScores??new ScoreData[0]) if(score!=null) lines.Add("語氣："+score.id+" = "+score.value);
+            foreach(EvidenceData e in v.evidence??new EvidenceData[0]) if(e!=null) {
+                lines.Add("證據："+e.title+(e.collected?"（已取得）":"（已揭露）")); lines.Add(e.text);
+            }
+            foreach(RecordData r in v.records??new RecordData[0]) if(r!=null) {
+                lines.Add("紀錄："+r.title+(r.read?"（已讀）":"（未讀）"));
+                if(r.read && r.text!=null) lines.Add(r.text);
+            }
+            foreach(NoteData n in v.notes??new NoteData[0]) if(n!=null) lines.Add("已解鎖手記："+n.title+": "+n.text);
+            foreach(NoteData n in v.journal??new NoteData[0]) if(n!=null) lines.Add("個人手記："+n.title+": "+n.text);
+            foreach(QueryData q in v.queries??new QueryData[0]) if(q!=null && q.tokens!=null) lines.Add("已搜尋："+String.Join(", ",q.tokens));
+            return lines.Count==0?"尚未取得互動紀錄":String.Join("\\n",lines);
+        }
+        public TableInfo[] TableSummaries() {
+            var result=new List<TableInfo>();
+            foreach(TableData t in graph.tables??new TableData[0]){
+                var copy=new TableInfo{id=t.id,name=t.name,rowCount=t.rows.Length,columns=t.columns};
+                result.Add(JsonUtility.FromJson<TableInfo>(JsonUtility.ToJson(copy)));
+            }
+            return result.ToArray();
+        }
+        public TableData GetTable(string id) {
+            TableData table; return id!=null&&tables.TryGetValue(id,out table)?JsonUtility.FromJson<TableData>(JsonUtility.ToJson(table)):null;
+        }
+        public RowData GetRow(string tableId,string rowId) {
+            TableData table; if(tableId==null||rowId==null||!tables.TryGetValue(tableId,out table))return null;
+            foreach(RowData row in table.rows)if(row.id==rowId)return JsonUtility.FromJson<RowData>(JsonUtility.ToJson(row));
+            return null;
+        }
         public void Restart() { route = new List<string> { graph.entry }; Error = ""; }
         public bool Advance(string action = "") {
             if (route.Count >= MaxHistory) { Error = "History limit"; return false; }
@@ -138,6 +248,10 @@ namespace UGE {
         private Vector2 scroll;
         private string status = "";
         private string savePath;
+        private bool showInteraction, showTables;
+        private TableInfo[] tableInfo;
+        private int tableIndex;
+        private string rowId = "", tableResult = "";
         private GUIStyle labelStyle, titleStyle, buttonStyle;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot() {
@@ -156,6 +270,7 @@ namespace UGE {
                 TextAsset data = Resources.Load<TextAsset>("UGEStory");
                 if (data == null) throw new InvalidOperationException("UGEStory.json missing");
                 runtime = new NarrativeRuntime(data.text);
+                tableInfo=runtime.TableSummaries();
                 savePath = Path.Combine(Application.persistentDataPath, "uge_" + runtime.ProjectId + "_" + runtime.Revision + ".json");
             } catch (Exception e) { status = e.Message; Debug.LogError(status); }
         }
@@ -193,10 +308,39 @@ namespace UGE {
                 if (GUILayout.Button("載入", buttonStyle)) LoadGame();
                 GUILayout.Label("狀態：" + n.stateJson, labelStyle);
                 GUILayout.Label("已觸發：" + n.firedJson, labelStyle);
+                if(!String.IsNullOrEmpty(n.rpgJson)) GUILayout.Label("RPG：" + n.rpgJson,labelStyle);
+                if(n.hasInteraction){
+                    if(GUILayout.Button("敘事互動紀錄（唯讀）",buttonStyle))showInteraction=!showInteraction;
+                    if(showInteraction)GUILayout.Label(runtime.InteractionSummary(),labelStyle);
+                }
+                if(tableInfo!=null&&tableInfo.Length>0){
+                    if(GUILayout.Button("資料圖鑑（唯讀）",buttonStyle))showTables=!showTables;
+                    if(showTables)DrawTables();
+                }
                 GUILayout.Label(status, labelStyle);
             }
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+        }
+        private void DrawTables() {
+            GUILayout.BeginHorizontal();
+            if(GUILayout.Button("上一表",buttonStyle)){tableIndex=(tableIndex+tableInfo.Length-1)%tableInfo.Length;tableResult="";}
+            if(GUILayout.Button("下一表",buttonStyle)){tableIndex=(tableIndex+1)%tableInfo.Length;tableResult="";}
+            GUILayout.EndHorizontal();
+            TableInfo current=tableInfo[tableIndex];
+            GUILayout.Label(current.name+" ("+current.id+")，資料列："+current.rowCount,labelStyle);
+            foreach(ColumnData c in current.columns)GUILayout.Label(c.name+" ("+c.id+") ["+c.type+"]",labelStyle);
+            rowId=GUILayout.TextField(rowId,64);
+            if(GUILayout.Button("依 ID 查詢資料列",buttonStyle)){
+                RowData row=runtime.GetRow(current.id,rowId);
+                if(row==null)tableResult="找不到資料列";
+                else {
+                    var lines=new System.Collections.Generic.List<string>();
+                    foreach(CellData cell in row.cells) lines.Add(cell.column+"："+cell.ValueText());
+                    tableResult=String.Join("\\n",lines);
+                }
+            }
+            GUILayout.Label(tableResult,labelStyle);
         }
         private void SaveGame() {
             string temp=savePath+".tmp";
@@ -332,7 +476,7 @@ function compile(p){
  'Assets/Scripts/NarrativeRuntime.cs':RUNTIME,
  'Assets/Scripts/UGEPlayer.cs':PLAYER,
  'Assets/Editor/UGEEditorTools.cs':EDITOR,
- 'README.txt':'Universal Game Editor Unity 2022.3 LTS-targeted narrative project. Open this root via Unity Hub, open Assets/Scenes/Main.unity, Play. Optional UGE/Open Narrative Scene menu. Native C#/Unity compilation and engine verification pending until an installed licensed Unity Editor is available. No external third-party packages, user story is immutable JSON, no RPG/data/media.\n'
+ 'README.txt':'Universal Game Editor Unity 2022.3 LTS-targeted narrative project. Open this root via Unity Hub, open Assets/Scenes/Main.unity, Play. Optional UGE/Open Narrative Scene menu. Native C#/Unity compilation and engine verification pending until an installed licensed Unity Editor is available. No external third-party packages, user story is immutable JSON; authored RPG/interaction event states and readonly typed tables supported, no media/visual cues.\n'
  };
 }
 return {compile,buildGraph,preflight,MAX_NODES,MAX_BYTES,MAX_HISTORY};

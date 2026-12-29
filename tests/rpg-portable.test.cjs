@@ -63,3 +63,42 @@ const corrupt=normal(w);corrupt.actors.hero.coins=-1;equal(W.validateState(p,cor
 assert.throws(()=>W.initial(p,0),/seed/);
 assert.equal(vm.runInContext('typeof compromised',context),'undefined');
 console.log('OK identical portable RPG factory: isolated realm, seed, transactions, schedule/travel, combat, save/load, validation and refusal parity.');
+
+// The same portable factory includes optional authored progression and cooldowns.
+const pp=normal(p),rp=pp.rpg;rp.actors[2].stats.hp=30;rp.actors[2].skills.push('jab');
+rp.skills.push({id:'jab',name:'Jab',attackStat:'str',defenseStat:'def',damageCount:1,damageSides:2,damageBonus:0},{id:'study',name:'Study',attackStat:'str',defenseStat:'def',damageCount:1,damageSides:2,damageBonus:0});
+rp.progression=R.progressionEmpty();equal(rp.progression,W.progressionEmpty());
+rp.progression.classes=[{id:'reader',name:'Reader',milestones:[{xp:0,statGains:{str:1},skills:[]},{xp:5,statGains:{str:2,hp:2},skills:['jab']}]}];
+rp.progression.profiles=[{actor:'hero',class:'reader',xp:0}];
+rp.progression.rewards=[{id:'reward',name:'Authored reward',classes:['reader'],minLevel:1,once:true,xp:5,coins:4,items:{herb:1}}];
+rp.progression.learnables=[{skill:'study',classes:['reader'],minLevel:2,coins:3,items:{herb:1}}];
+rp.progression.cooldowns=[{skill:'jab',rounds:1}];
+equal(R.validate(pp),W.validate(pp));assert.deepEqual(R.validate(pp).errors,[]);
+let ps=R.initial(pp,123),ws=W.initial(pp,123);equal(ps,ws);
+function pAction(a){
+ const prev=JSON.stringify(ps),wprev=JSON.stringify(ws),out=R.apply(pp,ps,a),portable=W.apply(pp,ws,a);
+ equal(out,portable);assert.equal(JSON.stringify(ps),prev);assert.equal(JSON.stringify(ws),wprev);
+ ps=out.state;ws=portable.state;equal(R.validateState(pp,ps),W.validateState(pp,ws));
+ equal(R.describeActor(pp,ps,'hero'),W.describeActor(pp,ws,'hero'));equal(R.knownSkills(pp,ps,'hero'),W.knownSkills(pp,ws,'hero'));return out.result;
+}
+function pRefuse(a){
+ const prev=JSON.stringify(ps),wprev=JSON.stringify(ws);let e1,e2;
+ try{R.apply(pp,ps,a);}catch(e){e1=e.message;}try{W.apply(pp,ws,a);}catch(e){e2=e.message;}
+ assert(e1);assert.equal(e1,e2);assert.equal(JSON.stringify(ps),prev);assert.equal(JSON.stringify(ws),wprev);
+}
+pRefuse({type:'learn_skill',actor:'hero',skill:'study'});
+const grant={type:'grant_reward',actor:'hero',reward:'reward'};
+assert(R.progressionActionValid(pp,grant));assert(W.progressionActionValid(pp,grant));
+const benefit=pAction(grant);assert.equal(benefit.level,2);assert.deepEqual(benefit.newSkills,['jab']);
+pRefuse(grant);pAction({type:'learn_skill',actor:'hero',skill:'study'});
+pAction({type:'travel',actor:'hero',to:'forest'});pAction({type:'combat_start',teams:[['hero'],['enemy']]});
+assert.equal(pAction({type:'attack',actor:'hero',target:'enemy',skill:'jab'}).cooldownReadyRound,3);
+pAction({type:'attack',actor:'enemy',target:'hero',skill:'jab'});
+pRefuse({type:'attack',actor:'hero',target:'enemy',skill:'jab'});
+pAction({type:'pass',actor:'hero'});pAction({type:'pass',actor:'enemy'});
+assert.equal(ps.combat.round,3);assert.deepEqual(ps.progression.cooldowns,{});
+pAction({type:'attack',actor:'hero',target:'enemy',skill:'jab'});
+context.progressionState=JSON.stringify(ws);context.progressionProject=JSON.stringify(pp);
+const roundTrip=vm.runInContext('JSON.parse(progressionState)',context),projectRoundTrip=vm.runInContext('JSON.parse(progressionProject)',context);
+equal(W.apply(projectRoundTrip,roundTrip,{type:'pass',actor:'enemy'}),R.apply(pp,ps,{type:'pass',actor:'enemy'}));
+console.log('OK portable optional progression: exact validation, reward, learning/skill costs, cooldown state, round-trip replay, nonmutating refusal and snapshot parity.');

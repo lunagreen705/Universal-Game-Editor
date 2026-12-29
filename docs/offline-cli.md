@@ -72,3 +72,5 @@ python tools/doctor.py --probe-node-version
 ```
 
 CLI 測試以真正的 Node 子程序在臨時獨立來源、素材與輸出資料夾建立 Web HTML 及五種 ZIP（含 Godot AV），核對 ZIP 檔案項目、內嵌 PNG／PCM WAV 位元組及 Godot AV 舞台圖；拒絕不支援格式、延遲 cue、單次音軌和錯誤 PCM 結構、來源保持原樣、拒絕覆寫、無效 JSON、大小、路徑、媒體檔頭、符號連結／junction 越界，以及 Doctor 不啟動模擬的引擎。Windows 無符號連結權限或 Node 測試環境沒有 Python 時，相應子案例明確跳過；其他項目不受影響。此測試只確認 CLI 產物與保護措施，不啟動 Unity／Unreal 等引擎，也不冒充原生編譯驗收。
+
+0.10：另可使用 `--engine renpy-graph` 產生獨立無影音 RPG／敘事互動／型別資料表狀態圖 ZIP，不需 --media-root。原 Ren’Py 影音輸出維持獨立。

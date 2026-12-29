@@ -2,7 +2,7 @@ name: RenPy private native acceptance
 on:
   workflow_dispatch:
   push:
-    branches: [qa/native-renpy]
+    branches: [qa/native-renpy, qa/native-renpy-graph]
 permissions:
   contents: read
 jobs:
@@ -41,10 +41,15 @@ jobs:
         if: runner.os == 'Linux'
         env:
           RENPY_RENDERER: gl2
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
+          xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_graph_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
       - name: Native Windows
         if: runner.os == 'Windows'
         env:
           RENPY_RENDERER: angle2
         shell: pwsh
-        run: python tests/renpy_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"
+        run: |
+          python tests/renpy_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/renpy_graph_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"

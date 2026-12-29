@@ -35,7 +35,7 @@ function boundedText(raw,limit=MAX_BYTES){
  return raw;
 }
 function parse(raw,limit=MAX_BYTES){boundedText(raw,limit);try{return JSON.parse(raw);}catch(e){fail('存檔不是有效 JSON');}}
-function checkedProject(p){const v=C.validate(p);if(v.errors.length)fail('專案無法重放：'+v.errors.join('；'));return p;}
+function checkedProject(p){if(p?.playerCommands?.pages?.length)fail("可攜進度 v1 不支援自由玩家指令；請使用 Web／獨立玩家命令 v2 存檔");const v=C.validate(p);if(v.errors.length)fail('專案無法重放：'+v.errors.join('；'));return p;}
 function revision(p){
  checkedProject(p);
  // Exact current graph adapter compatibility fingerprint (not authentication).

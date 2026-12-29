@@ -1,4 +1,4 @@
-(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection,typeof module==='object'?require('./rpg.js'):root.UGERPG,typeof module==='object'?require('./interaction.js'):root.UGEInteraction);if(typeof module==='object')module.exports=api;else root.UGEWeb=api;})(globalThis,function(C,D,R,I){
+(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection,typeof module==='object'?require('./rpg.js'):root.UGERPG,typeof module==='object'?require('./interaction.js'):root.UGEInteraction,typeof module==='object'?require('./player-commands.js'):root.UGEPlayerCommands);if(typeof module==='object')module.exports=api;else root.UGEWeb=api;})(globalThis,function(C,D,R,I,P){
 'use strict';
 const MAX_STEPS=10000,MAX_SAVE_BYTES=2*1024*1024;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -49,7 +49,8 @@ function preflight(p,options={}){
  // Deliberately reject unsupported data rather than publish a silently altered game.
  // No user-controlled code is passed to the exported script.
  function keys(obj,allowed,where){if(!plain(obj)){errors.push('資料無效：'+where);return;}const extra=Object.keys(obj).filter(k=>!allowed.includes(k));if(extra.length)errors.push('Web 輸出不支援欄位：'+where+' / '+extra.join(', '));}
- keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events','rpg','rpgSeed','interaction'],'專案');
+ keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events','rpg','rpgSeed','interaction','playerCommands'],'專案');
+ const permissionCheck=P.validate(p);errors.push(...permissionCheck.errors);warnings.push(...permissionCheck.warnings);
  for(const a of p.assets)keys(a,['id','name','kind','path','status','notes'],'素材 '+a.id);
  if(p.interaction)warnings.push('敘事互動的證物、紀錄與筆記只依作者條件在畫面中顯示；全部中立資料仍包含在離線 HTML，不適合保密內容。');
  if(p.rpg)warnings.push('RPG 狀態面板會向讀者顯示所有 RPG 角色與狀態、及本步動作結果；本版無隱藏角色／數值設定。');
@@ -74,6 +75,11 @@ function preflight(p,options={}){
  if(errors.length)return {errors,warnings};
  const av=mediaCheck(p,options);errors.push(...av.errors);warnings.push(...av.warnings);
  if(errors.length)return {errors,warnings};
+ if(p.playerCommands?.pages?.length){
+  const dynamic=P.preflight(p,{supportsPlayerCommands:true});
+  errors.push(...dynamic.errors);warnings.push(...dynamic.warnings);
+  return {errors:[...new Set(errors)],warnings:[...new Set(warnings)],dynamicRequired:true,dynamicVerified:false,requiresReview:true,authoredScan:dynamic.authoredScan};
+ }
  const scan=C.scan(p);
  errors.push(...(scan.errors||[]));
  if(scan.truncated)errors.push('路線掃描超過上限，請先簡化／修正。');
@@ -86,11 +92,12 @@ function preflight(p,options={}){
 // This function is source-authored, then embedded unchanged into the standalone
 // HTML. Story/rule content is JSON only. Node and browser exercise this very
 // same runtime; no eval, remote script, or user-controlled JavaScript.
-function portableRuntime(rawProject,D,R,I,mediaTag){
+function portableRuntime(rawProject,D,R,I,P,mediaTag){
  'use strict';
  const MAX_STEPS=10000,MAX_SAVE_BYTES=2*1024*1024;
  const clone=x=>JSON.parse(JSON.stringify(x));
  const p=clone(rawProject),scenes=new Map(p.scenes.map(s=>[s.id,s])),vars=new Map(p.variables.map(v=>[v.id,v])),characters=new Map(p.characters.map(c=>[c.id,c.name]));
+ const dynamic=!!p.playerCommands?.pages?.length,permissionIndex=new Map((p.playerCommands?.pages||[]).map(x=>[x.page,x.actions]));
  const events=new Map(),eventKey=(kind,target)=>kind+':'+target;
  for(const e of p.events||[]){const key=eventKey(e.trigger.kind,e.trigger.target);if(!events.has(key))events.set(key,[]);events.get(key).push(e);}
  // Revision fingerprint is a compatibility guard, not cryptographic authentication.
@@ -147,7 +154,10 @@ function portableRuntime(rawProject,D,R,I,mediaTag){
   if(s.next)return enter(s.next,0,pos.state,pos.firedEvents,pos.stage,true,pos.rpg,pos.interaction);
   return {...pos,ended:true,log:[]};
  }
- let route=[],history=[initial()];
+ const saveMeta={format:'uge-web-save',project:p.id,revision:fingerprint};
+ function utf8Length(s){if(typeof TextEncoder==='function')return new TextEncoder().encode(s).length;let n=0;for(const c of s){const v=c.codePointAt(0);n+=v<=127?1:v<=2047?2:v<=65535?3:4;}return n;}
+ const envelopeOverhead=dynamic?utf8Length(P.writeSave([],saveMeta))-2:0;
+ let route=[],history=[initial()],routeBytes=2,commandSizes=[];
  const current=()=>history[history.length-1];
  function snapshot(){const {stage,timeline,log,...narrative}=current();return clone(narrative);}
  function rpgState(){return current().rpg===undefined?null:clone(current().rpg);}
@@ -164,19 +174,41 @@ function portableRuntime(rawProject,D,R,I,mediaTag){
   const out=[];
   for(let visit=0;visit<history.length;visit++){
    const pos=history[visit],d=dialogueAt(pos);if(!d)continue;
-   out.push({visit,scene:pos.scene,sceneTitle:scenes.get(pos.scene).title,page:d.page,speaker:d.speaker,speakerName:d.speaker?characters.get(d.speaker):'旁白',text:d.text,tone:d.tone,variant:d.variant});
+   const line={visit,scene:pos.scene,sceneTitle:scenes.get(pos.scene).title,page:d.page,speaker:d.speaker,speakerName:d.speaker?characters.get(d.speaker):'旁白',text:d.text,tone:d.tone,variant:d.variant};
+   const prior=out[out.length-1];
+   if(dynamic&&route[visit-1]?.type==='interaction'&&prior&&prior.scene===line.scene&&prior.page===line.page&&prior.variant===line.variant&&prior.text===line.text)out[out.length-1]=line;
+   else out.push(line);
   }
   return out;
  }
  function direction(){const pos=current();return {durationMs:pos.timeline?.durationMs??0,active:!!pos.timeline};}
  function directionAt(ms=0){const pos=current();return pos.timeline?D.sample(pos.timeline,ms):clone(pos.stage);}
+ function permissions(){const pos=current(),pg=scenes.get(pos.scene)?.pages[pos.index];return dynamic&&!pos.ended&&pg?[...(permissionIndex.get(pg.id)||[])]:[];}
+ function moveCommand(pos,cmd){
+  const c=P.normalizeCommand(cmd);
+  if(c.type==='advance')return {position:move(pos,c.choice),result:null};
+  if(!dynamic)throw Error('此專案未啟用玩家直接互動。');
+  const moved=P.applyInteraction(p,pos,c);
+  // Interaction is on the same page; retain stage/timeline exactly, but do not
+  // mislabel previous authored RPG actions as new actions in this step.
+  return {position:{...moved.position,log:[]},result:moved.result};
+ }
+ function pushCommand(cmd){
+  const normalized=P.normalizeCommand(cmd);
+  if(route.length>=MAX_STEPS)throw Error('路線記錄已達 '+MAX_STEPS+' 步，請儲存或重新開始。');
+  const size=utf8Length(JSON.stringify(normalized)),bytes=size+(route.length?1:0);
+  if(envelopeOverhead+routeBytes+bytes>MAX_SAVE_BYTES)throw Error('玩家指令存檔容量已達上限。');
+  const next=moveCommand(current(),normalized);route.push(normalized);history.push(next.position);commandSizes.push(size);routeBytes+=bytes;return {position:snapshot(),result:clone(next.result)};
+ }
  function advance(choice=null){
+  if(dynamic)return pushCommand({type:'advance',choice}).position;
   if(choice!==null&&typeof choice!=='string')throw Error('選項 ID 無效。');
   if(route.length>=MAX_STEPS)throw Error('路線記錄已達 '+MAX_STEPS+' 步，請儲存或重新開始。');
   const pos=move(current(),choice);route.push(choice);history.push(pos);return snapshot();
  }
- function rollback(){if(route.length){route.pop();history.pop();}return snapshot();}
- function restart(){route=[];history=[initial()];return snapshot();}
+ function interact(action){if(!dynamic)throw Error('此專案未啟用玩家直接互動。');return pushCommand({type:'interaction',action});}
+ function rollback(){if(route.length){if(dynamic)routeBytes-=commandSizes.pop()+(route.length>1?1:0);route.pop();history.pop();}return snapshot();}
+ function restart(){route=[];history=[initial()];routeBytes=2;commandSizes=[];return snapshot();}
  function options(){const pos=current(),s=scenes.get(pos.scene);return pos.ended||pos.index<s.pages.length?[]:s.choices.filter(c=>eligible(pos,c)).map(c=>({id:c.id,label:c.label}));}
  function view(){
   const pos=current(),s=scenes.get(pos.scene),pg=s.pages[pos.index];
@@ -186,9 +218,16 @@ function portableRuntime(rawProject,D,R,I,mediaTag){
   return {kind:s.next?'continue':'end',scene:s.title};
  }
  function serialize(){
-  return JSON.stringify({format:'uge-web-save',saveVersion:1,project:p.id,revision:fingerprint,route});
+  return dynamic?P.writeSave(route,saveMeta):JSON.stringify({format:'uge-web-save',saveVersion:1,project:p.id,revision:fingerprint,route});
  }
  function load(raw){
+  if(dynamic){
+   const candidate=P.readSave(raw,saveMeta),nextHistory=[initial()],sizes=[];
+   let size=2;
+   for(let i=0;i<candidate.length;i++){const cmd=candidate[i],n=utf8Length(JSON.stringify(cmd));size+=n+(i?1:0);sizes.push(n);nextHistory.push(moveCommand(nextHistory[nextHistory.length-1],cmd).position);}
+   if(envelopeOverhead+size>MAX_SAVE_BYTES)throw Error('玩家指令存檔容量已達上限。');
+   route=candidate;history=nextHistory;commandSizes=sizes;routeBytes=size;return snapshot();
+  }
   if(typeof raw!=='string'||raw.length>MAX_SAVE_BYTES)throw Error('存檔太大或格式無效。');
   const bytes=typeof TextEncoder==='function'?new TextEncoder().encode(raw).length:raw.length;
   if(bytes>MAX_SAVE_BYTES)throw Error('存檔太大。');
@@ -200,16 +239,16 @@ function portableRuntime(rawProject,D,R,I,mediaTag){
   route=nextRoute;history=nextHistory;
   return snapshot();
  }
- return {snapshot,advance,rollback,restart,options,view,serialize,load,direction,directionAt,rpgState,rpgLog,interactionView,dialogue,backlog,route:()=>route.slice(),routeLength:()=>route.length,canRollback:()=>route.length>0,revision:fingerprint,projectId:p.id};
+ return {snapshot,advance,interact,permissions,hasPlayerCommands:dynamic,rollback,restart,options,view,serialize,load,direction,directionAt,rpgState,rpgLog,interactionView,dialogue,backlog,route:()=>dynamic?clone(route):route.slice(),routeLength:()=>route.length,canRollback:()=>route.length>0,revision:fingerprint,projectId:p.id};
 }
-function createRuntime(p,options={}){const result=preflight(p,options);if(result.errors.length)throw Error(result.errors.join('\n'));return portableRuntime(p,D.portableRuntime(),R.portableRuntime(),I.portableRuntime(),mediaRevision(mediaCheck(p,options).normalized));}
+function createRuntime(p,options={}){const result=preflight(p,options);if(result.errors.length)throw Error(result.errors.join('\n'));return portableRuntime(p,D.portableRuntime(),R.portableRuntime(),I.portableRuntime(),P.portableRuntime(null,I.portableRuntime()),mediaRevision(mediaCheck(p,options).normalized));}
 
-function playDocument(portableRuntime,portableDirection,portableRpg,portableInteraction){
+function playDocument(portableRuntime,portableDirection,portableRpg,portableInteraction,portableCommands){
  'use strict';
  const p=JSON.parse(document.getElementById('uge-project').textContent);
  const embedded=JSON.parse(document.getElementById('uge-media').textContent);
  const media=new Map(embedded.files.map(m=>[m.id,'data:'+m.mime+';base64,'+m.base64]));
- const R=portableRpg(),player=portableRuntime(p,portableDirection(),R,portableInteraction(),embedded.revision),$=id=>document.getElementById(id);
+ const R=portableRpg(),I=portableInteraction(),player=portableRuntime(p,portableDirection(),R,I,portableCommands(null,I),embedded.revision),$=id=>document.getElementById(id);
  const hasVisual=p.scenes.some(s=>s.pages.some(pg=>pg.cues.some(c=>['sprite.set','sprite.remove','camera.set','transition'].includes(c.type))));
  const hasAudio=p.scenes.some(s=>s.pages.some(pg=>pg.cues.some(c=>c.type.startsWith('audio.'))));
  $('stage').hidden=!hasVisual;$('audio-toggle').hidden=!hasAudio;
@@ -236,7 +275,7 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   const view=player.view();readerLine=player.dialogue();readerChars=readerLine?Array.from(readerLine.text):[];readerUnits=0;readerDwell=0;readerAnnouncement='';readerLogKey++;
   if(restore){for(const line of player.backlog())if(line.visit<player.routeLength())readPages.add(keyFor(line));}
   const known=readerLine&&readPages.has(keyFor(readerLine));
-  if(view.kind==='ended'||readerMode==='skipRead'&&(view.kind==='choice'||readerLine&&!known))readerMode='manual';
+  if(player.permissions().length||view.kind==='ended'||readerMode==='skipRead'&&(view.kind==='choice'||readerLine&&!known))readerMode='manual';
   if(readerLine&&(fully||prefs.textSpeed===0||prefs.reducedMotion||readerMode==='skipRead'&&known))revealLine();
   else markRead();
  }
@@ -250,7 +289,7 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
    if(!readerAnnouncement){readerAnnouncement=view.kind+':'+player.routeLength();$('reader-live').textContent=view.kind==='choice'?'請選擇':view.kind==='ended'?'故事已結束。':'';}
   }
   $('reader-reveal').disabled=view.kind!=='page'||readerComplete();
-  $('reader-auto').disabled=view.kind==='ended';$('reader-skip').disabled=view.kind==='ended';
+  $('reader-auto').disabled=view.kind==='ended'||player.permissions().length>0;$('reader-skip').disabled=view.kind==='ended'||player.permissions().length>0;
   $('reader-auto').setAttribute('aria-pressed',String(readerMode==='auto'));$('reader-skip').setAttribute('aria-pressed',String(readerMode==='skipRead'));$('reader-stop').disabled=readerMode==='manual';
   const mode=readerMode==='auto'?'自動播放':readerMode==='skipRead'?'跳過已讀':'手動';
   if($('reader-mode').textContent!==mode)$('reader-mode').textContent=mode;
@@ -275,7 +314,7 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
  }
  function modeTo(mode){
   const view=player.view();readerMode=mode;readerDwell=0;
-  if(view.kind==='ended'||mode==='skipRead'&&(view.kind==='choice'||readerLine&&!readPages.has(keyFor(readerLine))))readerMode='manual';
+  if(player.permissions().length||view.kind==='ended'||mode==='skipRead'&&(view.kind==='choice'||readerLine&&!readPages.has(keyFor(readerLine))))readerMode='manual';
   if(readerMode==='skipRead'&&readerLine)revealLine();
   renderReaderText();
  }
@@ -325,7 +364,7 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   }
   const kind=player.view().kind;let fn;
   if(['Enter',' ','Spacebar','ArrowRight','PageDown'].includes(e.key)&&['page','continue','end'].includes(kind))fn=()=>advanceRead();
-  else if(['ArrowLeft','Backspace','PageUp'].includes(e.key)&&player.canRollback())fn=()=>act(()=>player.rollback(),true,true);
+  else if(['ArrowLeft','Backspace','PageUp'].includes(e.key)&&player.canRollback())fn=()=>rollbackRead();
   else if(e.key==='Escape'&&readerMode!=='manual')fn=()=>modeTo('manual');
   if(fn){e.preventDefault();e.stopPropagation();fn();}
  }
@@ -405,7 +444,7 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   if(enabled){for(const track of audio.values())track.blocked=false;if(lastState)showAudio(lastState,true);}
   else for(const track of audio.values())track.node.pause();
  });
- function act(fn,fully=false,stop=false){try{fn();if(stop)readerMode='manual';readerEnter(fully);render();beginStage();status('');}catch(e){modeTo('manual');status(e.message,true);}}
+ function act(fn,fully=false,stop=false,restartStage=true){try{fn();if(stop)readerMode='manual';readerEnter(fully);render();if(restartStage)beginStage();status('');}catch(e){modeTo('manual');status(e.message,true);}}
  const names=(list)=>new Map(list.map(x=>[x.id,x.name]));
  const charNames=names(p.characters),assetMap=new Map(p.assets.map(a=>[a.id,a])),tableMap=new Map(p.tables.map(t=>[t.id,t]));
  const rpgDefs=p.rpg,actorMap=new Map((rpgDefs?.actors??[]).map(a=>[a.id,a])),itemNames=names(rpgDefs?.items??[]),statNames=names(rpgDefs?.stats??[]),locationNames=names(rpgDefs?.locations??[]),skillNames=names(rpgDefs?.skills??[]);
@@ -501,6 +540,51 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   if(text!==undefined)item.append(make('p',text));
   return item;
  }
+ function performInteraction(action){
+  try{
+   const before=player.dialogue(),result=player.interact(action);
+   const after=player.dialogue();readerMode='manual';readerDwell=0;readerLogKey++;
+   if(before?.variant!==after?.variant||before?.text!==after?.text)readerEnter(true);
+   render();status('已執行本頁互動。');
+   return result;
+  }catch(error){modeTo('manual');status(error.message,true);return null;}
+ }
+ const commandUI={};
+ if(player.hasPlayerCommands){
+  const host=$('player-command-panel');
+  host.append(make('h3','本頁可操作的終端與手記'),make('p','只有作者授權的操作會寫入可回退的遊戲路線。'));
+  const input=(group,id,title,max,multi=false)=>{const label=make('label',title),field=make(multi?'textarea':'input');field.id=id;if(!multi)field.type='text';field.maxLength=max;label.htmlFor=id;label.append(field);group.append(label);return field;};
+  const group=(id)=>{const node=make('div');node.id=id;node.className='player-command-group';host.append(node);return node;};
+  const search=group('player-search-group');commandUI.search=search;
+  commandUI.query=input(search,'player-search-query','檢索詞（1–8 個控制詞彙）',512);
+  commandUI.searchButton=button('搜尋檔案',()=>performInteraction({type:'search',query:commandUI.query.value}));commandUI.searchButton.id='player-search-button';search.append(commandUI.searchButton);
+  const read=group('player-read-group');commandUI.read=read;
+  const readLabel=make('label','已找到的檔案');readLabel.htmlFor='player-record-select';commandUI.records=make('select');commandUI.records.id='player-record-select';readLabel.append(commandUI.records);read.append(readLabel);
+  commandUI.readButton=button('閱讀所選檔案',()=>performInteraction({type:'read_record',record:commandUI.records.value}));commandUI.readButton.id='player-read-button';read.append(commandUI.readButton);
+  const write=group('player-write-group');commandUI.write=write;
+  commandUI.noteTitle=input(write,'player-note-title','新手記標題',256);commandUI.noteText=input(write,'player-note-text','新手記正文',4096,true);
+  commandUI.writeButton=button('撰寫手記',()=>{
+   const ids=new Set(player.interactionView().journal.map(n=>n.id));let n=1;while(ids.has('player_note_'+n))n++;
+   if(performInteraction({type:'write_note',note:'player_note_'+n,title:commandUI.noteTitle.value,text:commandUI.noteText.value})){commandUI.noteTitle.value='';commandUI.noteText.value='';}
+  });commandUI.writeButton.id='player-write-button';write.append(commandUI.writeButton);
+  const revise=group('player-revise-group');commandUI.revise=revise;
+  const reviseLabel=make('label','選擇既有手記');reviseLabel.htmlFor='player-revise-select';commandUI.notes=make('select');commandUI.notes.id='player-revise-select';reviseLabel.append(commandUI.notes);revise.append(reviseLabel);
+  commandUI.reviseTitle=input(revise,'player-revise-title','修訂標題',256);commandUI.reviseText=input(revise,'player-revise-text','修訂正文',4096,true);
+  commandUI.loadNote=()=>{const note=player.interactionView()?.journal.find(x=>x.id===commandUI.notes.value);commandUI.reviseTitle.value=note?.title??'';commandUI.reviseText.value=note?.text??'';};
+  commandUI.notes.addEventListener('change',commandUI.loadNote);
+  commandUI.reviseButton=button('修訂手記',()=>performInteraction({type:'revise_note',note:commandUI.notes.value,title:commandUI.reviseTitle.value,text:commandUI.reviseText.value}));commandUI.reviseButton.id='player-revise-button';revise.append(commandUI.reviseButton);
+ }
+ function renderPlayerCommands(view){
+  const permitted=player.permissions(),host=$('player-command-panel');host.hidden=!permitted.length;
+  if(!player.hasPlayerCommands)return;
+  const enable=(group,action,btn)=>{group.hidden=!permitted.includes(action);for(const field of group.querySelectorAll('input,textarea,select,button'))field.disabled=group.hidden;return !group.hidden;};
+  enable(commandUI.search,'search');const mayRead=enable(commandUI.read,'read_record');enable(commandUI.write,'write_note');const mayRevise=enable(commandUI.revise,'revise_note');
+  const oldRecord=commandUI.records.value;commandUI.records.replaceChildren();for(const r of view.records)addOption(commandUI.records,r.id,r.title+(r.read?'（已閱讀）':'（已找到）'));
+  if(view.records.some(r=>r.id===oldRecord))commandUI.records.value=oldRecord;commandUI.readButton.disabled=!mayRead||!view.records.length;
+  const oldNote=commandUI.notes.value;commandUI.notes.replaceChildren();for(const n of view.journal)addOption(commandUI.notes,n.id,n.title);
+  if(view.journal.some(n=>n.id===oldNote))commandUI.notes.value=oldNote;
+  commandUI.reviseButton.disabled=!mayRevise||!view.journal.length;commandUI.loadNote();
+ }
  function renderInteraction(){
   if(!p.interaction)return;
   // Only the portable view projection enters the UI. In particular never
@@ -509,10 +593,10 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   visibleList('interaction-traces',view.traceOrder,(t)=>card(t.name,undefined,t.character===null?null:(charNames.get(t.character)??t.character)));
   visibleList('interaction-tones',Object.entries(view.toneScores),([id,score])=>card(id,String(score)));
   visibleList('interaction-evidence',view.evidence,(e)=>card(e.title,e.text,e.collected?'已收集':'已揭露'));
-  visibleList('interaction-records',view.records,(r)=>card(r.title,r.read?r.text:undefined,r.read?'已閱讀':'已找到｜等待作者安排閱讀'));
+  visibleList('interaction-records',view.records,(r)=>card(r.title,r.read?r.text:undefined,r.read?'已閱讀':player.permissions().includes('read_record')?'已找到｜可在本頁閱讀':'已找到｜等待作者安排閱讀'));
   visibleList('interaction-notes',view.notes,(n)=>card(n.title,n.text));
   visibleList('interaction-journal',view.journal,(n)=>card(n.title,n.text));
-  visibleList('interaction-queries',view.queries,(q)=>card(q.tokens.join(' '),undefined,'找到 '+q.records.length+' 筆紀錄'));
+  visibleList('interaction-queries',view.queries,(q)=>card(q.tokens.join(' '),undefined,'找到 '+q.records.length+' 筆紀錄'));renderPlayerCommands(view);
  }
  function render(){
   const view=player.view();$('location').textContent=view.scene;$('speaker').textContent=view.kind==='page'?view.speaker:'';
@@ -529,7 +613,8 @@ function playDocument(portableRuntime,portableDirection,portableRpg,portableInte
   $('rollback').disabled=!player.canRollback();renderRpg(true);renderInteraction();renderReaderText();
  }
  const storageKey='uge-web-save:'+player.projectId+':'+player.revision;
- $('rollback').addEventListener('click',()=>act(()=>player.rollback(),true,true));
+ function rollbackRead(){const last=player.route().at(-1);act(()=>player.rollback(),true,true,last?.type!=='interaction');}
+ $('rollback').addEventListener('click',rollbackRead);
  $('restart').addEventListener('click',()=>{if(!player.canRollback()||confirm('重新開始？請先儲存想保留的進度。'))act(()=>player.restart(),false,true);});
  $('save-file').addEventListener('click',()=>{try{const blob=new Blob([player.serialize()],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=player.projectId+'.uge-save.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);status('存檔已匯出。');}catch(e){status('無法匯出存檔：'+e.message,true);}});
  $('load-file').addEventListener('click',()=>{modeTo('manual');$('file').click();});
@@ -549,9 +634,9 @@ function compile(p,options={}){
  // Fixed CSP disallows network, external assets, form submissions and embeds.
  // Source scripts are fixed module logic; all project content is in inert JSON.
  return '<!doctype html>\n<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-'+nonce+'\'; script-src-attr \'none\'; style-src \'unsafe-inline\'; connect-src \'none\'; img-src data:; media-src data:; base-uri \'none\'; form-action \'none\'; object-src \'none\'"><title>Universal Game Editor Web Export</title><style>\n'+
- ':root{color-scheme:dark;font:18px system-ui,sans-serif;background:#141922;color:#edf0f3}*{box-sizing:border-box}body{margin:0;padding:1rem}main{max-width:54rem;margin:2rem auto;background:#202b39;border:1px solid #485766;border-radius:1rem;padding:clamp(1rem,4vw,2.5rem)}h1{font-size:clamp(1.3rem,4vw,2rem);margin:.3em 0}#location{color:#a9becb}#speaker{font-weight:700;color:#d8c3a0;white-space:pre-wrap}#body{font-size:clamp(1.1rem,2.6vw,1.35rem);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;min-height:5rem}button{font:inherit;color:inherit;background:#304354;border:1px solid #94aab6;border-radius:.5rem;padding:.7rem 1rem;cursor:pointer;overflow-wrap:anywhere}button:hover,button:focus-visible{background:#425d69;outline:2px solid #e9cd93}button:disabled{opacity:.45;cursor:default}#choices{display:grid;gap:.65rem;margin:1rem 0}.toolbar{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1.5rem;font-size:.85rem}#status{color:#bad4bb;font-size:.9rem;min-height:1.4rem}#status.bad,#media-status{color:#ffb5ad}#stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#10151d;border-radius:.5rem;margin:1rem 0}#stage[hidden]{display:none}#world{position:absolute;inset:0;transform-origin:50% 50%}.sprite{position:absolute;display:grid;place-items:center}.sprite img{width:100%;height:100%}#overlay{position:absolute;inset:0;z-index:120;pointer-events:none}#media-status{white-space:pre-wrap;font-size:.9rem}#rpg-panel,#catalog-panel,#interaction-panel{border:1px solid #485766;border-radius:.5rem;padding:.7rem;margin:1rem 0}#rpg-panel summary,#catalog-panel summary,#interaction-panel summary{cursor:pointer;font-weight:700}#rpg-panel dl{display:grid;grid-template-columns:minmax(5rem,1fr) 2fr;gap:.3rem .6rem}#rpg-panel dd{margin:0;overflow-wrap:anywhere}#rpg-panel dt{color:#a9becb}#rpg-panel select,#catalog-panel select{background:#304354;color:inherit;padding:.5rem;font:inherit;max-width:100%}#catalog-wrap{overflow:auto;max-height:24rem}#catalog-table{border-collapse:collapse;width:100%;font-size:.85rem}#catalog-table th,#catalog-table td{border:1px solid #52606a;padding:.4rem;text-align:left;min-width:5rem;white-space:pre-wrap;overflow-wrap:anywhere}#catalog-table th{background:#304354}#rpg-log{font-size:.9rem;padding-left:1.4rem}#interaction-panel h3{font-size:1rem;color:#a9becb}.interaction-card{border:1px solid #52606a;border-radius:.4rem;padding:.4rem .65rem;margin:.3rem 0;overflow-wrap:anywhere;white-space:pre-wrap}.interaction-card h4{margin:.25rem 0;font-size:.95rem}.interaction-card small{color:#a9becb}.interaction-card p{margin:.3rem 0;font-size:.9rem}#reader-scope{--reader-scale:1}#reader-scope:focus-visible{outline:3px solid #e9cd93;outline-offset:.4rem}#body{font-size:calc(1.15rem * var(--reader-scale))}#reader-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.85rem}#reader-controls [aria-pressed="true"]{box-shadow:inset 0 0 0 2px #e9cd93}#reader-settings,#reader-backlog{border:1px solid #485766;border-radius:.5rem;padding:.7rem;margin:1rem 0}#reader-settings label{display:grid;grid-template-columns:minmax(7rem,1fr) minmax(6rem,1fr);align-items:center;gap:.5rem;margin:.4rem 0}#reader-settings input[type="range"]{width:100%;accent-color:#e9cd93}#reader-log{max-height:24rem;overflow:auto;padding-left:1.5rem}#reader-log p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(1rem * var(--reader-scale,1));margin:.2rem 0 .7rem}#reader-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}:root[data-high-contrast="true"],:root[data-high-contrast="true"] main{color:#fff;background:#111}:root[data-high-contrast="true"] button,:root[data-high-contrast="true"] select{color:#fff;background:#222;border-color:#fff}:root[data-high-contrast="true"] #location,:root[data-high-contrast="true"] #speaker,:root[data-high-contrast="true"] small{color:#fff}footer{font-size:.78rem;color:#a9becb;margin:1rem 0 0}\n'+
- '</style></head><body><main><p id="location"></p><h1 id="game-title"></h1><div id="stage" role="img" aria-label="舞台演出" hidden><div id="world"></div><div id="overlay"></div></div><div id="audio-tracks" hidden></div><button type="button" id="audio-toggle" aria-pressed="false" hidden>啟用聲音</button><p id="media-status" role="status"></p><section id="reader-scope" aria-label="故事" tabindex="0"><p id="speaker"></p><p id="body"></p><span id="reader-live" aria-live="polite" aria-atomic="true"></span><div id="choices" aria-label="遊戲操作"></div><div id="reader-controls" aria-label="閱讀操作"><button type="button" id="reader-reveal">顯示全文</button><button type="button" id="reader-auto" aria-pressed="false">自動</button><button type="button" id="reader-skip" aria-pressed="false">跳過已讀</button><button type="button" id="reader-stop">停止播放</button><span id="reader-mode" role="status"></span></div><details id="reader-backlog"><summary>閱讀紀錄</summary><ol id="reader-log"></ol></details></section><details id="reader-settings"><summary>閱讀設定</summary><label>文字速度（0：立即）<input type="range" id="reader-pref-textSpeed" min="0" max="240" step="1"></label><label>自動停留毫秒<input type="range" id="reader-pref-autoDelayMs" min="0" max="10000" step="50"></label><label>跳讀停留毫秒<input type="range" id="reader-pref-skipDelayMs" min="0" max="3000" step="10"></label><label>總音量<input type="range" id="reader-pref-masterVolume" min="0" max="1" step="0.01"></label><label>配樂音量<input type="range" id="reader-pref-musicVolume" min="0" max="1" step="0.01"></label><label>環境音量<input type="range" id="reader-pref-ambienceVolume" min="0" max="1" step="0.01"></label><label>音效音量<input type="range" id="reader-pref-soundVolume" min="0" max="1" step="0.01"></label><label>語音音量<input type="range" id="reader-pref-voiceVolume" min="0" max="1" step="0.01"></label><label>字體大小<input type="range" id="reader-pref-fontScale" min="0.75" max="2" step="0.05"></label><label>減少動態<input type="checkbox" id="reader-pref-reducedMotion"></label><label>高對比<input type="checkbox" id="reader-pref-highContrast"></label><button type="button" id="reader-save-prefs">儲存閱讀偏好</button><p id="reader-pref-status" role="status"></p></details><details id="rpg-panel" hidden open><summary>RPG 狀態</summary><p id="rpg-clock"></p><p id="rpg-combat"></p><label for="rpg-actor-select">角色</label> <select id="rpg-actor-select"></select><dl id="rpg-actor-details"></dl><p id="rpg-log-caption"></p><ol id="rpg-log"></ol><button type="button" id="rpg-log-prev">前一頁動作</button> <button type="button" id="rpg-log-next">下一頁動作</button></details><details id="interaction-panel" hidden open><summary>敘事互動紀錄</summary><h3>取得的留痕（依順序）</h3><div id="interaction-traces"></div><h3>語氣分數</h3><div id="interaction-tones"></div><h3>證物</h3><div id="interaction-evidence"></div><h3>檔案紀錄</h3><div id="interaction-records"></div><h3>已解鎖筆記</h3><div id="interaction-notes"></div><h3>個人手記</h3><div id="interaction-journal"></div><h3>檢索歷史</h3><div id="interaction-queries"></div><p>互動由作者安排的選項及事件觸發。</p></details><details id="catalog-panel" hidden><summary>資料圖鑑（唯讀）</summary><label for="catalog-select">資料表</label> <select id="catalog-select"></select><p id="catalog-caption"></p><div id="catalog-wrap"><table id="catalog-table"></table></div><button type="button" id="catalog-prev">前一頁資料</button> <button type="button" id="catalog-next">下一頁資料</button></details><div class="toolbar"><button type="button" id="rollback">回退</button><button type="button" id="restart">重新開始</button><button type="button" id="save-file">匯出存檔</button><button type="button" id="load-file">匯入存檔</button><input id="file" type="file" accept=".json,application/json" hidden><button type="button" id="quick-save">瀏覽器快存</button><button type="button" id="quick-load">讀取快存</button></div><p id="status" role="status"></p><footer>離線 Web 敘事與演出輸出 · Universal Game Editor</footer></main>\n'+
- '<script type="application/json" id="uge-project">'+content+'</script>\n<script type="application/json" id="uge-media">'+embedded+'</script>\n<script nonce="'+nonce+'">('+playDocument.toString()+')('+portableRuntime.toString()+','+D.portableRuntime.toString()+','+R.portableRuntime.toString()+','+I.portableRuntime.toString()+');</script>\n</body></html>\n';
+ ':root{color-scheme:dark;font:18px system-ui,sans-serif;background:#141922;color:#edf0f3}*{box-sizing:border-box}body{margin:0;padding:1rem}main{max-width:54rem;margin:2rem auto;background:#202b39;border:1px solid #485766;border-radius:1rem;padding:clamp(1rem,4vw,2.5rem)}h1{font-size:clamp(1.3rem,4vw,2rem);margin:.3em 0}#location{color:#a9becb}#speaker{font-weight:700;color:#d8c3a0;white-space:pre-wrap}#body{font-size:clamp(1.1rem,2.6vw,1.35rem);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;min-height:5rem}button{font:inherit;color:inherit;background:#304354;border:1px solid #94aab6;border-radius:.5rem;padding:.7rem 1rem;cursor:pointer;overflow-wrap:anywhere}button:hover,button:focus-visible{background:#425d69;outline:2px solid #e9cd93}button:disabled{opacity:.45;cursor:default}#choices{display:grid;gap:.65rem;margin:1rem 0}.toolbar{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1.5rem;font-size:.85rem}#status{color:#bad4bb;font-size:.9rem;min-height:1.4rem}#status.bad,#media-status{color:#ffb5ad}#stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#10151d;border-radius:.5rem;margin:1rem 0}#stage[hidden]{display:none}#world{position:absolute;inset:0;transform-origin:50% 50%}.sprite{position:absolute;display:grid;place-items:center}.sprite img{width:100%;height:100%}#overlay{position:absolute;inset:0;z-index:120;pointer-events:none}#media-status{white-space:pre-wrap;font-size:.9rem}#rpg-panel,#catalog-panel,#interaction-panel{border:1px solid #485766;border-radius:.5rem;padding:.7rem;margin:1rem 0}#rpg-panel summary,#catalog-panel summary,#interaction-panel summary{cursor:pointer;font-weight:700}#rpg-panel dl{display:grid;grid-template-columns:minmax(5rem,1fr) 2fr;gap:.3rem .6rem}#rpg-panel dd{margin:0;overflow-wrap:anywhere}#rpg-panel dt{color:#a9becb}#rpg-panel select,#catalog-panel select{background:#304354;color:inherit;padding:.5rem;font:inherit;max-width:100%}#catalog-wrap{overflow:auto;max-height:24rem}#catalog-table{border-collapse:collapse;width:100%;font-size:.85rem}#catalog-table th,#catalog-table td{border:1px solid #52606a;padding:.4rem;text-align:left;min-width:5rem;white-space:pre-wrap;overflow-wrap:anywhere}#catalog-table th{background:#304354}#rpg-log{font-size:.9rem;padding-left:1.4rem}#interaction-panel h3{font-size:1rem;color:#a9becb}.interaction-card{border:1px solid #52606a;border-radius:.4rem;padding:.4rem .65rem;margin:.3rem 0;overflow-wrap:anywhere;white-space:pre-wrap}.interaction-card h4{margin:.25rem 0;font-size:.95rem}.interaction-card small{color:#a9becb}.interaction-card p{margin:.3rem 0;font-size:.9rem}#player-command-panel{border:1px solid #65737a;border-radius:.5rem;padding:.7rem;margin:.7rem 0}.player-command-group{margin:.6rem 0}.player-command-group label{display:grid;gap:.25rem;margin:.4rem 0}.player-command-group input,.player-command-group textarea,.player-command-group select{font:inherit;width:100%;padding:.4rem;background:#253848;color:inherit;border:1px solid #94aab6;border-radius:.3rem}.player-command-group textarea{min-height:4rem}.player-command-group[hidden],#player-command-panel[hidden]{display:none}#reader-scope{--reader-scale:1}#reader-scope:focus-visible{outline:3px solid #e9cd93;outline-offset:.4rem}#body{font-size:calc(1.15rem * var(--reader-scale))}#reader-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.85rem}#reader-controls [aria-pressed="true"]{box-shadow:inset 0 0 0 2px #e9cd93}#reader-settings,#reader-backlog{border:1px solid #485766;border-radius:.5rem;padding:.7rem;margin:1rem 0}#reader-settings label{display:grid;grid-template-columns:minmax(7rem,1fr) minmax(6rem,1fr);align-items:center;gap:.5rem;margin:.4rem 0}#reader-settings input[type="range"]{width:100%;accent-color:#e9cd93}#reader-log{max-height:24rem;overflow:auto;padding-left:1.5rem}#reader-log p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(1rem * var(--reader-scale,1));margin:.2rem 0 .7rem}#reader-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}:root[data-high-contrast="true"],:root[data-high-contrast="true"] main{color:#fff;background:#111}:root[data-high-contrast="true"] button,:root[data-high-contrast="true"] select{color:#fff;background:#222;border-color:#fff}:root[data-high-contrast="true"] #location,:root[data-high-contrast="true"] #speaker,:root[data-high-contrast="true"] small{color:#fff}footer{font-size:.78rem;color:#a9becb;margin:1rem 0 0}\n'+
+ '</style></head><body><main><p id="location"></p><h1 id="game-title"></h1><div id="stage" role="img" aria-label="舞台演出" hidden><div id="world"></div><div id="overlay"></div></div><div id="audio-tracks" hidden></div><button type="button" id="audio-toggle" aria-pressed="false" hidden>啟用聲音</button><p id="media-status" role="status"></p><section id="reader-scope" aria-label="故事" tabindex="0"><p id="speaker"></p><p id="body"></p><span id="reader-live" aria-live="polite" aria-atomic="true"></span><div id="choices" aria-label="遊戲操作"></div><div id="reader-controls" aria-label="閱讀操作"><button type="button" id="reader-reveal">顯示全文</button><button type="button" id="reader-auto" aria-pressed="false">自動</button><button type="button" id="reader-skip" aria-pressed="false">跳過已讀</button><button type="button" id="reader-stop">停止播放</button><span id="reader-mode" role="status"></span></div><details id="reader-backlog"><summary>閱讀紀錄</summary><ol id="reader-log"></ol></details></section><details id="reader-settings"><summary>閱讀設定</summary><label>文字速度（0：立即）<input type="range" id="reader-pref-textSpeed" min="0" max="240" step="1"></label><label>自動停留毫秒<input type="range" id="reader-pref-autoDelayMs" min="0" max="10000" step="50"></label><label>跳讀停留毫秒<input type="range" id="reader-pref-skipDelayMs" min="0" max="3000" step="10"></label><label>總音量<input type="range" id="reader-pref-masterVolume" min="0" max="1" step="0.01"></label><label>配樂音量<input type="range" id="reader-pref-musicVolume" min="0" max="1" step="0.01"></label><label>環境音量<input type="range" id="reader-pref-ambienceVolume" min="0" max="1" step="0.01"></label><label>音效音量<input type="range" id="reader-pref-soundVolume" min="0" max="1" step="0.01"></label><label>語音音量<input type="range" id="reader-pref-voiceVolume" min="0" max="1" step="0.01"></label><label>字體大小<input type="range" id="reader-pref-fontScale" min="0.75" max="2" step="0.05"></label><label>減少動態<input type="checkbox" id="reader-pref-reducedMotion"></label><label>高對比<input type="checkbox" id="reader-pref-highContrast"></label><button type="button" id="reader-save-prefs">儲存閱讀偏好</button><p id="reader-pref-status" role="status"></p></details><details id="rpg-panel" hidden open><summary>RPG 狀態</summary><p id="rpg-clock"></p><p id="rpg-combat"></p><label for="rpg-actor-select">角色</label> <select id="rpg-actor-select"></select><dl id="rpg-actor-details"></dl><p id="rpg-log-caption"></p><ol id="rpg-log"></ol><button type="button" id="rpg-log-prev">前一頁動作</button> <button type="button" id="rpg-log-next">下一頁動作</button></details><details id="interaction-panel" hidden open><summary>敘事互動紀錄</summary><h3>取得的留痕（依順序）</h3><div id="interaction-traces"></div><h3>語氣分數</h3><div id="interaction-tones"></div><h3>證物</h3><div id="interaction-evidence"></div><h3>檔案紀錄</h3><div id="interaction-records"></div><h3>已解鎖筆記</h3><div id="interaction-notes"></div><h3>個人手記</h3><div id="interaction-journal"></div><h3>檢索歷史</h3><div id="interaction-queries"></div><div id="player-command-panel" hidden></div><p>互動由作者安排的選項、事件，或本頁明確授權的操作觸發。</p></details><details id="catalog-panel" hidden><summary>資料圖鑑（唯讀）</summary><label for="catalog-select">資料表</label> <select id="catalog-select"></select><p id="catalog-caption"></p><div id="catalog-wrap"><table id="catalog-table"></table></div><button type="button" id="catalog-prev">前一頁資料</button> <button type="button" id="catalog-next">下一頁資料</button></details><div class="toolbar"><button type="button" id="rollback">回退</button><button type="button" id="restart">重新開始</button><button type="button" id="save-file">匯出存檔</button><button type="button" id="load-file">匯入存檔</button><input id="file" type="file" accept=".json,application/json" hidden><button type="button" id="quick-save">瀏覽器快存</button><button type="button" id="quick-load">讀取快存</button></div><p id="status" role="status"></p><footer>離線 Web 敘事與演出輸出 · Universal Game Editor</footer></main>\n'+
+ '<script type="application/json" id="uge-project">'+content+'</script>\n<script type="application/json" id="uge-media">'+embedded+'</script>\n<script nonce="'+nonce+'">('+playDocument.toString()+')('+portableRuntime.toString()+','+D.portableRuntime.toString()+','+R.portableRuntime.toString()+','+I.portableRuntime.toString()+','+P.portableRuntime.toString()+');</script>\n</body></html>\n';
 }
 return {compile,preflight,createRuntime,requiredMedia:neededMedia,MAX_STEPS,MAX_SAVE_BYTES,MAX_MEDIA_BYTES,MAX_IMAGE_BYTES,MAX_AUDIO_BYTES};
 });
