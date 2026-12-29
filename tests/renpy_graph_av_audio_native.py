@@ -5,11 +5,13 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def parity(project):
     class Music:
-        def __init__(self):self.calls=[]
-        def stop(self,**kw):self.calls.append(('stop',kw))
-        def play(self,path,**kw):self.calls.append(('play',path,kw))
+        def __init__(self):self.calls=[];self.playing={}
+        def stop(self,**kw):self.calls.append(('stop',kw));self.playing.pop(kw['channel'],None)
+        def play(self,path,**kw):self.calls.append(('play',path,kw));self.playing[kw['channel']]=path
+        def get_playing(self,channel):return self.playing.get(channel)
         def set_volume(self,value,**kw):self.calls.append(('volume',value,kw))
     class Renpy:
+        session={}
         music=Music()
         def open_file(self,name):return io.BytesIO((project/'game'/name).read_bytes())
     renpy=Renpy();script=(project/'game/uge_graph_runtime.rpy').read_text(encoding='utf8')
@@ -35,11 +37,19 @@ def parity(project):
                 assert command['volume']==value['volume'];assert command.get('asset')==value['asset']
             renpy.music.calls.clear();ns['uge_graph_audio_apply'](restored,'restore')
             assert not any(call[0]=='play' and call[-1]['channel'] in ('uge_graph_sfx','uge_graph_voice') for call in renpy.music.calls)
+            # Simulate native context resurrection after after_load; guard must
+            # stop unauthorized backend tracks and allow legitimate next cue.
+            renpy.music.playing['uge_graph_voice']='resurrected.wav'
+            ns['uge_graph_audio_guard']()
+            assert renpy.music.get_playing('uge_graph_voice') is None
             if index:
                 previous=ns['uge_graph_back'](route)
                 assert ns['uge_graph_current'](previous)['audioLoops']==steps[index-1]['audioLoops']
             ns['uge_graph_audio_plan'](route,'restore').clear()
         assert ns['uge_graph_current'](route)['position']['ended']
+    ns['uge_graph_audio_apply']([graph['entry']],'start')
+    ns['uge_graph_audio_guard']()
+    assert renpy.music.get_playing('uge_graph_sfx')=='uge_media/sound.wav'
     start=ns['uge_graph_audio_plan']([graph['entry']],'start')
     assert any(x['channel']=='sfx' and x['type']=='audio.play' for x in start)
     assert graph==original
