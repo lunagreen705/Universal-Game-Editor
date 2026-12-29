@@ -1,7 +1,7 @@
 # 開發交接
 
-- 版本：0.7.0
-- 本版：安全離線 Word/TXT/MD 手稿預覽與作者採用；素材資料夾唯讀盤點／草稿候選、視覺化布林整數列舉條件／效果；中立可攜 checkpoint 與 Web/Godot/Unity/Unreal 文字存檔嚴格雙向橋接、純文字改稿指紋核准回復；Godot RPG/資料表原生擴充；完整 Venus v3.7.5 遷移唯讀診斷，而非無損移植聲明。
-- 驗收：0.6 [主線三平台與 Chromium](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52448187841)、[Ren’Py 即時影音 Windows/Linux 原生](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52448191932) 全通過。0.7 隔離版 26 個 Node 測試、9 套真實離線 Chromium、ZIP 核對、兩次實際 Godot 4.8 含 RPG/表格 headless 驗收均通過；遠端待驗。
-- 限制：Unity/C# 編譯器及 Unreal Editor 未具合法已裝工具鏈，不冒稱原生或封裝通過；Unreal 需作者建立 UI/地圖，Godot 圖示或 CJK 真機仍待驗。Ren’Py 非即時影音及各引擎未支援能力維持拒絕。可攜存檔使用文字路線，不反序列化原生 pickle；同目標不同選項無法唯一辨識時拒絕。Venus 遷移診斷可提出候選名稱而不執行動態劇情。
-- 下一步：續做本機獨立 CLI 匯出、定時 Ren’Py 影音、通用敘事留痕／證物查詢／讀者回顧及語系/玩家可及性，更新跨平台能力驗收。原 IWT/Venus 原始倉庫不改動。
+- 版本：0.8.0
+- 本版：通用敘事留痕、證物/查詢紀錄/筆記與作者預寫語氣差分；事件/選項條件與完整 RPG/互動交易回退，Web 由共享工廠執行；獨立可及性讀者預覽（字速、手動/自動/跳已讀、回顧、存讀、偏好）及語系欄位擴充；立繪本機 alpha／腳底像素技術對照；五引擎 CLI 安全輸出與 Doctor；工作區焦點導覽；Ren’Py 即時及 50ms 邏輯時間定時視覺（音訊仍限即時）。
+- 驗收：0.7 [整庫三平台及 Chromium](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52449178057) 全通過；Ren’Py 定時視覺支援於 [獨立 QA Windows/Linux](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52449219370) 全通過，另有 52 個生成 Python 與共享 JS 取樣對照。0.8 隔離版 31 個 Node 測試、12 套真實離線 Chromium、Python ZIP 核對、52 個 Python/JS 取樣與原生 Godot 4.8 headless 通過；遠端整庫待驗。
+- 限制：互動探索目前透過作者宣告事件與 choice；獨立查詢試驗場不會改正式進度。Web 玩家只顯示已取得資訊，單檔完整資料不等於加密保密。讀者預覽非各成品引擎正式 UI。Unity/Unreal Editor 尚未編譯/原生驗收；其他引擎仍有明確能力邊界。Venus 完整動態語義與正式移植待完成。
+- 下一步：0.8 CI；Godot 靜態影音擴充與實際原生，跨引擎敘事互動能力，公開/私人發行前依平台合法 SDK 實機。IWT 與 Venus 原始倉庫不改動。

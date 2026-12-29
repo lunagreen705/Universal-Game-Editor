@@ -53,3 +53,6 @@ jobs:
           "$RUNNER_TEMP/uge-test/bin/python" tests/adapter_workbench_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/manuscript_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/migration_workbench_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/reader_ui_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/interaction_workbench_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/sprite_audit_browser.py

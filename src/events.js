@@ -32,7 +32,7 @@ function actionValid(action,ctx,validId){
  default:return false;
  }
 }
-function validate(p,{validId,scenes,pages,choices,rules}){
+function validate(p,{validId,scenes,pages,choices,rules,interactionBindings}){
  const errors=[],err=x=>errors.push(x);
  if(!Object.hasOwn(p,'events'))return errors;
  if(!Array.isArray(p.events)||p.events.length>LIMIT)return ['事件清單無效／超限（最多 '+LIMIT+' 個）'];
@@ -43,7 +43,7 @@ function validate(p,{validId,scenes,pages,choices,rules}){
   if(!isRecord(e)||!validId(e.id)||ids.has(e.id)){err('事件 ID 無效或重複');continue;}
   ids.add(e.id);
   const where='事件 '+e.id;
-  if(!hasOnly(e,['id','name','trigger','once','when','effects','rpgActions'])||typeof e.name!=='string'||!e.name.trim()||typeof e.once!=='boolean')err('事件欄位無效：'+where);
+  if(!hasOnly(e,['id','name','trigger','once','when','effects','rpgActions','interactionWhen','interactionActions'])||typeof e.name!=='string'||!e.name.trim()||typeof e.once!=='boolean')err('事件欄位無效：'+where);
   if(!isRecord(e.trigger)||!hasOnly(e.trigger,['kind','target'])||!KINDS.includes(e.trigger.kind)||!validId(e.trigger.target)||!targets[e.trigger.kind].has(e.trigger.target))err('事件觸發位置不存在或無效：'+where);
   for(const list of [e.when,e.effects]){if(Array.isArray(list)&&list.some(r=>!isRecord(r)||!hasOnly(r,['variable','op','value'])))err('事件規則欄位無效：'+where);}
   rules(e.when,false,where);
@@ -52,6 +52,11 @@ function validate(p,{validId,scenes,pages,choices,rules}){
    if(!isRecord(p.rpg))err('事件 RPG 動作需先啟用 RPG：'+where);
    if(!Array.isArray(e.rpgActions)||e.rpgActions.length>64)err('事件 RPG 動作清單無效／超限：'+where);
    else for(let i=0;i<e.rpgActions.length;i++)if(!actionValid(e.rpgActions[i],rpgIndex,validId))err('事件 RPG 動作資料無效：'+where+' / '+(i+1));
+  }
+  for(const [field,validator] of [['interactionWhen','conditions'],['interactionActions','actions']]){
+   if(!Object.hasOwn(e,field))continue;
+   if(!interactionBindings||typeof interactionBindings[validator]!=='function')err('事件敘事互動需先啟用：'+where);
+   else for(const detail of interactionBindings[validator](e[field]))err('事件敘事互動 '+field+'：'+where+' / '+detail);
   }
  }
  return errors;
@@ -62,14 +67,18 @@ function index(p){
  for(const e of p.events||[]){const k=key(e.trigger.kind,e.trigger.target);if(!m.has(k))m.set(k,[]);m.get(k).push(e);}
  return m;
 }
-function fire(eventIndex,kind,target,state,firedEvents,apply,allowed,rpg,applyRpg){
+function fire(eventIndex,kind,target,state,firedEvents,apply,allowed,rpg,applyRpg,interaction,matchesInteraction,applyInteraction){
  const matches=eventIndex.get(key(kind,target));
- if(!matches)return {state,firedEvents,rpg};
+ if(!matches)return {state,firedEvents,rpg,...(interaction!==undefined?{interaction}:{})};
  const fired=new Set(firedEvents);
  let changed=false;
  for(const e of matches){
   if(e.once&&fired.has(e.id)||!allowed(state,e.when))continue;
-  // Effects and all RPG actions are speculative until this whole trigger
+  if(Object.hasOwn(e,'interactionWhen')){
+   if(interaction===undefined||typeof matchesInteraction!=='function')throw Error('事件敘事互動條件未提供執行核心：'+e.id);
+   if(!matchesInteraction(interaction,e.interactionWhen))continue;
+  }
+  // Effects and all RPG/interaction actions are speculative until this whole trigger
   // succeeds. apply/applyRpg return new state; no caller snapshot is changed.
   state=apply(state,e.effects);
   for(let i=0;i<(e.rpgActions||[]).length;i++){
@@ -80,11 +89,22 @@ function fire(eventIndex,kind,target,state,firedEvents,apply,allowed,rpg,applyRp
     throw error;
    }
   }
+  if(Object.hasOwn(e,'interactionActions')&&(!Array.isArray(e.interactionActions)||e.interactionActions.length>64))throw Error('事件敘事互動動作清單無效／超限：'+e.id);
+  for(let i=0;i<(e.interactionActions||[]).length;i++){
+   try{
+    if(interaction===undefined||typeof applyInteraction!=='function')throw Error('事件敘事互動未提供執行核心');
+    interaction=applyInteraction(interaction,e.interactionActions[i]);
+   }catch(cause){
+    const error=new Error('事件 '+e.id+' 敘事互動動作 '+(i+1)+' 失敗：'+(cause?.message||String(cause)));
+    error.code='UGE_INTERACTION_EVENT';error.eventId=e.id;error.actionIndex=i;error.trigger={kind,target};error.detail=cause?.message||String(cause);
+    throw error;
+   }
+  }
   if(e.once){fired.add(e.id);changed=true;}
  }
  // Canonical ordering means two routes with the same fired-once set can
  // converge in the reachability scan without hiding distinct future states.
- return {state,firedEvents:changed?[...fired].sort():firedEvents,rpg};
+ return {state,firedEvents:changed?[...fired].sort():firedEvents,rpg,...(interaction!==undefined?{interaction}:{})};
 }
 return {KINDS,LIMIT,event,validate,index,fire};
 });

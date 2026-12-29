@@ -41,3 +41,66 @@ bad=C.clone(source);bad.entries[0].translation=2;assert.throws(()=>L.importCatal
 bad=C.clone(source);bad.projectId='other';assert.throws(()=>L.importCatalog(base,bad),/不符/);
 assert.throws(()=>L.exportCatalog(base,{targetLocale:'zh-TW'}),/不同/);
 console.log('OK canonical SHA-256, stable-ID review/explicit approval, stale patch protection, complete Unicode localization and source verification.');
+
+// New optional RPG + interaction display strings. IDs can legally overlap
+// across subsystem kinds; keys remain distinct and translations never touch rules.
+const RPG=require('../src/rpg.js'),I=require('../src/interaction.js'),M=require('../src/manuscript.js');
+const expanded=C.clone(base);
+expanded.rpg={
+ stats:[{id:'shared',name:'力量',min:0,max:100,initial:5},{id:'hp',name:'生命',min:0,max:100,initial:20}],
+ slots:['weapon'],
+ items:[{id:'shared',name:'道具',kind:'equipment',slot:'weapon',bonuses:{shared:2}}],
+ actors:[{id:'actor_fixture',character:'nora',stats:{hp:20},items:{shared:1},coins:3,location:'shared',equipment:{weapon:'shared'},schedule:[],skills:['shared']}],
+ shops:[],locations:[{id:'shared',name:'地點'}],routes:[],
+ skills:[{id:'shared',name:'技能',attackStat:'shared',defenseStat:'shared',damageCount:1,damageSides:6,damageBonus:1}],
+ hpStat:'hp'
+};
+expanded.interaction={
+ flags:[{id:'shared',initial:true}],
+ tones:[{id:'shared',name:'語氣',initial:1}],
+ traces:[{id:'shared',name:'留痕',character:'nora',when:[{kind:'flag',flag:'shared',value:true}],effects:[{tone:'shared',op:'add',value:2}]}],
+ evidence:[{id:'shared',title:'證物題',text:'證物正文',initiallyRevealed:true,revealWhen:[],collectWhen:[]}],
+ records:[{id:'shared',title:'紀錄題',text:'紀錄正文',tokens:['SecretKey','原文'],when:[],effects:[{type:'set_flag',flag:'shared',value:true}]}],
+ notes:[{id:'shared',title:'筆記題',text:'筆記正文',initiallyUnlocked:true,when:[]}],
+ dialogue:[{page:'page_a',variants:[{id:'shared',tone:'shared',text:'另一種語氣',when:[{kind:'flag',flag:'shared',value:true}]}]}]
+};
+expanded.tables=[{id:'table_fixture',name:'內部表',columns:[{id:'label',name:'內部欄',type:'string',required:true}],rows:[{id:'row_fixture',values:{label:'不得翻譯'}}]}];
+expanded.variables=[{id:'fixture',name:'旗標名稱',type:'enum',options:['a','b'],initial:'a'}];
+expanded.events=[{id:'event_fixture',name:'內部事件',trigger:{kind:'page_enter',target:'page_b'},once:true,when:[],effects:[],interactionActions:[{type:'search',query:'SecretKey'},{type:'write_note',note:'runtime_note',title:'固定動作內容',text:'固定命令文字'}]}];
+assert.deepEqual(C.validate(expanded).errors,[]);
+const oldScope=L.exportCatalog(base,{targetLocale:'en'}),expandedScope=L.exportCatalog(expanded,{targetLocale:'en'});
+assert.throws(()=>L.importCatalog(expanded,oldScope),/已過期/);
+const expectedNew=['rpg/stat/shared/name','rpg/stat/hp/name','rpg/item/shared/name','rpg/location/shared/name','rpg/skill/shared/name','interaction/tone/shared/name','interaction/trace/shared/name','interaction/evidence/shared/title','interaction/evidence/shared/text','interaction/record/shared/title','interaction/record/shared/text','interaction/note/shared/title','interaction/note/shared/text','interaction/dialogue-variant/shared/text'];
+assert.deepEqual(expandedScope.entries.map(e=>e.key).filter(k=>k.startsWith('rpg/')||k.startsWith('interaction/')).sort(),expectedNew.sort());
+assert.equal(expandedScope.entries.length,oldScope.entries.length+expectedNew.length);
+assert(!expandedScope.entries.some(e=>/tokens|table|command|flag|query|when|effect|actor_fixture/.test(e.key)));
+for(const e of expandedScope.entries)e.translation='EN '+e.source;
+const expandedSnapshot=C.clone(expanded),localizedFull=L.apply(expanded,expandedScope);
+assert.deepEqual(expanded,expandedSnapshot);
+assert.equal(localizedFull.rpg.items[0].name,'EN 道具');assert.equal(localizedFull.rpg.stats[0].name,'EN 力量');assert.equal(localizedFull.rpg.locations[0].name,'EN 地點');assert.equal(localizedFull.rpg.skills[0].name,'EN 技能');
+assert.equal(localizedFull.interaction.traces[0].name,'EN 留痕');assert.equal(localizedFull.interaction.tones[0].name,'EN 語氣');assert.equal(localizedFull.interaction.evidence[0].text,'EN 證物正文');assert.equal(localizedFull.interaction.records[0].title,'EN 紀錄題');assert.equal(localizedFull.interaction.notes[0].text,'EN 筆記正文');assert.equal(localizedFull.interaction.dialogue[0].variants[0].text,'EN 另一種語氣');
+assert.deepEqual(localizedFull.interaction.records[0].tokens,expanded.interaction.records[0].tokens);
+assert.deepEqual(localizedFull.tables,expanded.tables);assert.deepEqual(localizedFull.variables,expanded.variables);assert.deepEqual(localizedFull.events,expanded.events);
+assert.deepEqual(localizedFull.rpg.actors,expanded.rpg.actors);assert.deepEqual(localizedFull.rpg.items[0].bonuses,{shared:2});assert.equal(localizedFull.rpg.skills[0].attackStat,'shared');assert.deepEqual(localizedFull.interaction.flags,expanded.interaction.flags);
+assert.deepEqual(localizedFull.interaction.traces[0].effects,expanded.interaction.traces[0].effects);assert.deepEqual(RPG.initial(localizedFull,42),RPG.initial(expanded,42));
+const istate=I.initial(localizedFull);assert.equal(I.resolveDialogue(localizedFull,istate,'page_a').text,'EN 另一種語氣');assert.equal(I.query(localizedFull,istate,'SecretKey').results[0].id,'shared');
+let extendedStale=C.clone(expanded);extendedStale.rpg.items[0].name='Different';assert.throws(()=>L.importCatalog(extendedStale,expandedScope),/已過期/);
+extendedStale=C.clone(expanded);extendedStale.interaction.notes[0].text='New';assert.throws(()=>L.importCatalog(extendedStale,expandedScope),/已過期/);
+extendedStale=C.clone(expanded);extendedStale.interaction.dialogue[0].variants[0].id='variant_changed';assert.throws(()=>L.importCatalog(extendedStale,expandedScope),/已過期/);
+let extendedBad=C.clone(expandedScope);extendedBad.entries.push({key:'interaction/record/shared/tokens',source:'SecretKey',sourceFingerprint:Review.fingerprint({key:'interaction/record/shared/tokens',source:'SecretKey'}),translation:'illegal'});assert.throws(()=>L.importCatalog(expanded,extendedBad),/不存在/);
+extendedBad=C.clone(expandedScope);extendedBad.entries.find(e=>e.key==='interaction/trace/shared/name').translation='x'.repeat(257);assert.throws(()=>L.importCatalog(expanded,extendedBad),/無效/);
+extendedBad=C.clone(expandedScope);extendedBad.entries.find(e=>e.key==='rpg/item/shared/name').translation='x'.repeat(513);assert.throws(()=>L.importCatalog(expanded,extendedBad),/無效/);
+const reverseExpanded=C.clone(expanded);reverseExpanded.rpg.stats.reverse();assert.equal(L.importCatalog(reverseExpanded,expandedScope).translated,expandedScope.entries.length);
+const fullPatch=Review.prepare(expanded,localizedFull);assert(fullPatch.changes.some(c=>c.kind==='project'&&c.fields.some(f=>f.field==='rpg')));assert(fullPatch.changes.some(c=>c.kind==='project'&&c.fields.some(f=>f.field==='interaction')));assert.deepEqual(Review.apply(expanded,fullPatch,Review.approve(fullPatch,fullPatch.reportFingerprint)),localizedFull);
+
+// Manuscript output enters the same standard project pipeline. Explicit @ IDs
+// survive and the raw source text is never rewritten/copy-patched.
+const manuscriptText='@title 手稿\n@character actor 角色\n@scene intro 開始\n@page explicit_page\n@speaker actor：手稿台詞✨';
+const scanned=M.inspectText(manuscriptText,{sourceName:'synthetic.txt',format:'txt'});assert(scanned.report.ok,JSON.stringify(scanned.report));assert.equal(scanned.sourceText,manuscriptText);
+const manuscriptCatalog=L.exportCatalog(scanned.project,{targetLocale:'ja'});
+assert(manuscriptCatalog.entries.some(e=>e.key==='page/explicit_page/text'&&e.source==='手稿台詞✨'));
+for(const e of manuscriptCatalog.entries)e.translation='訳：'+e.source;
+const manuscriptTranslation=L.apply(scanned.project,manuscriptCatalog);assert.equal(manuscriptTranslation.scenes[0].pages[0].id,'explicit_page');assert.equal(manuscriptTranslation.scenes[0].pages[0].text,'訳：手稿台詞✨');assert.equal(scanned.project.scenes[0].pages[0].text,'手稿台詞✨');assert.equal(scanned.sourceText,manuscriptText);
+const manuscriptReview=Review.prepare(scanned.project,manuscriptTranslation);assert.deepEqual(Review.apply(scanned.project,manuscriptReview,Review.approve(manuscriptReview,manuscriptReview.reportFingerprint)),manuscriptTranslation);
+const newManuscript=M.inspectText(manuscriptText.replace('手稿台詞','新手稿台詞'),{sourceName:'synthetic.txt',format:'txt'});assert(newManuscript.report.ok);assert.throws(()=>L.importCatalog(newManuscript.project,manuscriptCatalog),/不符|已過期/);
+console.log('OK RPG + interaction translation allowlist, rules/tokens unchanged, strict stale/missing fields and explicit review through manuscript import.');

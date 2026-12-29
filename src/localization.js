@@ -8,6 +8,21 @@ function sourceMap(p){
  push('project',p,'title',null);
  for(const c of p.characters)push('character',c,'name',null);
  for(const s of p.scenes){push('scene',s,'title',null);for(const page of s.pages)push('page',page,'text',s.id);for(const c of s.choices)push('choice',c,'label',s.id);}
+ // Explicit author-facing string allowlist. Never recursively guess at strings
+ // in conditions, commands, token dictionaries, stat IDs, or arbitrary tables.
+ // Prefixes preserve identity across sibling subsystems even if IDs coincide.
+ if(p.rpg!=null){
+  for(const [list,kind] of [['stats','stat'],['items','item'],['locations','location'],['skills','skill']])
+   for(const entry of p.rpg[list])push('rpg/'+kind,entry,'name',null);
+ }
+ if(p.interaction!=null){
+  for(const [list,kind] of [['tones','tone'],['traces','trace']])
+   for(const entry of p.interaction[list])push('interaction/'+kind,entry,'name',null);
+  for(const [list,kind] of [['evidence','evidence'],['records','record'],['notes','note']])
+   for(const entry of p.interaction[list]){push('interaction/'+kind,entry,'title',null);push('interaction/'+kind,entry,'text',null);}
+  for(const dialogue of p.interaction.dialogue)
+   for(const variant of dialogue.variants)push('interaction/dialogue-variant',variant,'text',dialogue.page);
+ }
  return new Map([...items.entries()].sort(([a],[b])=>compare(a,b)));
 }
 const sourceFingerprint=items=>R.fingerprint([...items.values()].map(x=>({key:x.key,sourceFingerprint:x.sourceFingerprint})));
@@ -31,6 +46,11 @@ function validate(project,input){
  }
  if(seen.size!==items.size)throw Error('翻譯鍵缺失：'+[...items.keys()].filter(x=>!seen.has(x)).join('、'));
  const missing=[...items.keys()].filter(k=>byKey.get(k).translation===null);
+ // Verify the translated values with the same project validator before offering
+ // the catalog to an author, even when some entries remain untranslated.
+ const candidate=checked(project),candidateItems=sourceMap(candidate);
+ for(const [key,e] of byKey)if(e.translation!==null){const item=candidateItems.get(key);item.entity[item.field]=e.translation;}
+ checked(candidate);
  const normalized={...catalog,format:FORMAT,version:VERSION,projectId:p.id,sourceLocale:source,targetLocale:target,sourceFingerprint:expected,entries:[...items.keys()].map(k=>byKey.get(k))};
  return {catalog:normalized,translated:items.size-missing.length,untranslated:missing};
 }

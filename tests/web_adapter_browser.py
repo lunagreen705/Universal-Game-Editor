@@ -165,5 +165,57 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as p:
     assert '傷害' in page.locator('#rpg-log').inner_text()
     assert not [u for u in requests if u.startswith(('http://','https://'))], requests
     assert not errors, errors
+    # Reader-facing authored interaction: no raw gates, hidden clues,
+    # unread record bodies or arbitrary query controls in the rendered UI.
+    interaction_story=folder/'interaction-story.html'
+    subprocess.run(['node',str(ROOT/'tests/web-adapter.test.cjs'),'--interaction-fixture',str(interaction_story)],check=True)
+    page.goto(interaction_story.as_uri())
+    assert page.locator('#interaction-panel').is_visible()
+    assert '初次見面' in page.locator('#body').inner_text()
+    assert '導師留痕' in page.locator('#interaction-traces').inner_text()
+    assert '地圖' in page.locator('#interaction-evidence').inner_text()
+    assert '初始筆記' in page.locator('#interaction-notes').inner_text()
+    visible=lambda: page.locator('main').inner_text()
+    assert 'FROM_HIDDEN' not in visible() and 'READ_ONLY_ARCHIVE_BODY' not in visible()
+    assert page.locator('#interaction-panel input, #interaction-panel textarea').count()==0
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    assert page.locator('#choices button').count()==1
+    assert page.locator('#choices').get_by_role('button',name='搜尋檔案',exact=True).count()==1
+    page.locator('#choices').get_by_role('button',name='搜尋檔案',exact=True).click()
+    assert '00:05' in page.locator('#rpg-clock').inner_text()
+    assert 'A-17 檔案' in page.locator('#interaction-records').inner_text()
+    assert '已找到' in page.locator('#interaction-records').inner_text()
+    assert 'a-17 窗格' in page.locator('#interaction-queries').inner_text()
+    assert 'READ_ONLY_ARCHIVE_BODY' not in visible()
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    page.locator('#choices').get_by_role('button',name='閱讀檔案',exact=True).click()
+    assert '00:15' in page.locator('#rpg-clock').inner_text()
+    assert '現在我懂你的意思。' in page.locator('#body').inner_text()
+    assert '七彩玻璃窗' in page.locator('#interaction-evidence').inner_text()
+    assert '已收集' in page.locator('#interaction-evidence').inner_text()
+    assert '追蹤記錄' in page.locator('#interaction-notes').inner_text()
+    assert '我的備忘' in page.locator('#interaction-journal').inner_text()
+    assert 'READ_ONLY_ARCHIVE_BODY' in page.locator('#interaction-records').inner_text()
+    assert '</script><script>' in page.locator('#interaction-records').inner_text()
+    assert 'FROM_HIDDEN' not in visible() and 'SECRET_RECORD_BODY' not in visible()
+    assert page.locator('#interaction-panel img').count()==0
+    assert not page.evaluate('Boolean(window.UGE_ATTACKED)')
+    with page.expect_download() as download:
+        page.locator('#save-file').click()
+    i_save=folder/'interaction-save.json';download.value.save_as(i_save)
+    page.locator('#rollback').click()
+    assert '00:05' in page.locator('#rpg-clock').inner_text()
+    assert 'READ_ONLY_ARCHIVE_BODY' not in visible() and '七彩玻璃窗' not in visible()
+    page.reload()
+    page.locator('#file').set_input_files(str(i_save))
+    page.wait_for_function("() => document.getElementById('status').textContent === '已載入存檔。'")
+    assert '現在我懂你的意思。' in page.locator('#body').inner_text()
+    assert 'READ_ONLY_ARCHIVE_BODY' in page.locator('#interaction-records').inner_text()
+    assert 'FROM_HIDDEN' not in visible()
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    assert page.locator('#choices button').count()==1
+    assert page.locator('#choices').get_by_role('button',name='離開',exact=True).count()==1
+    assert not [u for u in requests if u.startswith(('http://','https://'))], requests
+    assert not errors, errors
     browser.close()
-print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, RPG authored actions and replay, read-only typed catalog pagination, XSS and external network checks.')
+print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, RPG authored actions and replay, read-only typed catalog pagination, narrative interaction gates/variants/projections, XSS and external network checks.')

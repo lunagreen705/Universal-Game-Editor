@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const C=require('../src/core.js'),W=require('../src/web-adapter.js'),D=require('../src/direction.js'),R=require('../src/rpg.js');
+const C=require('../src/core.js'),W=require('../src/web-adapter.js'),D=require('../src/direction.js'),R=require('../src/rpg.js'),I=require('../src/interaction.js');
 const effect=(variable,op,value)=>({variable,op,value});
 const when=(variable,op,value)=>({variable,op,value});
 const page=(id,text,speaker=null,effects=[])=>({id,text,speaker,effects,cues:[]});
@@ -57,7 +57,7 @@ function runTests(){
  assertRefuse(q=>q.rpg={});const authorOnly=fixture();authorOnly.assets.push({id:'asset1',kind:'image',name:'未完成',path:'x.png',status:'draft',notes:''});assert(W.preflight(authorOnly).warnings.some(x=>x.includes('不嵌入')));assertRefuse(q=>q.tables.push({id:'tbl',name:'Table',columns:[],rows:[],script:'unsafe'}));
  assertRefuse(q=>q.scenes[0].pages[0].cues.push({id:'q'}));assertRefuse(q=>q.scenes[0].foo='unhandled');assertRefuse(q=>q.scenes[0].choices[0].target='missing');
  const dead=fixture();dead.events=[];dead.scenes[0].choices=dead.scenes[0].choices.filter(x=>x.id==='leave');assert(W.preflight(dead).errors.length);
- runMediaTests();runRpgTests();
+ runMediaTests();runRpgTests();runInteractionTests();
  console.log('OK Web export: core parity incl. events, deterministic replay, rollback, branch guards, compatibility and unsupported capability refusal, escaped project payload.');
 }
 function mediaFixture(){
@@ -162,5 +162,74 @@ function runRpgTests(){
  const html=W.compile(p);assert(html.includes('id="rpg-panel"'));assert(html.includes('id="catalog-table"'));assert(!html.includes(unsafe));
  console.log('OK authored RPG events: core equality, seeded results, once transactions, rollback and save replay; route failure refusal and typed static catalog.');
 }
-if(require.main===module){if(process.argv[2]==='--fixture')fs.writeFileSync(process.argv[3],W.compile(fixture()),'utf8');else if(process.argv[2]==='--media-fixture'){const {p,media}=mediaFixture();fs.writeFileSync(process.argv[3],W.compile(p,{media}),'utf8');}else if(process.argv[2]==='--rpg-fixture')fs.writeFileSync(process.argv[3],W.compile(rpgFixture()),'utf8');else runTests();}
-module.exports={fixture,mediaFixture,rpgFixture};
+function interactionFixture(){
+ const p={
+  format:'universal-game-project',schemaVersion:1,id:'project_interaction_web',title:'檯燈故事',entry:'intro',
+  characters:[{id:'listener',name:'訪客'},{id:'mentor',name:'導師'}],
+  variables:[{id:'informed',name:'知情',type:'bool',initial:false}],assets:[],tables:[],rpg:R.empty(),rpgSeed:73,interaction:I.empty(),events:[],
+  scenes:[
+   stage('intro','開場',[page('greeting','初次見面','listener')],[choice('investigate','搜尋檔案','archive'),choice('finish','離開','closing',[when('informed','eq',true)])]),
+   stage('archive','檔案室',[page('archive_text','檔案室，請選擇。')],[choice('read','閱讀檔案','intro'),choice('skip','略過檔案','closing')]),
+   stage('closing','結局',[page('end_text','故事結束')])
+  ]
+ };
+ const x=p.interaction;
+ x.flags=[{id:'permission',initial:false},{id:'unlocked',initial:false}];
+ x.tones=[{id:'warm',name:'溫柔',initial:0}];
+ x.traces=[{id:'mentor_trace',name:'導師留痕',character:'mentor',when:[],effects:[{tone:'warm',op:'set',value:20}]},{id:'listener_trace',name:'訪客留痕',character:'listener',when:[],effects:[{tone:'warm',op:'add',value:30}]}];
+ x.evidence=[
+  {id:'map',title:'地圖',text:'已揭露的地圖',initiallyRevealed:true,revealWhen:[],collectWhen:[]},
+  {id:'window',title:'七彩玻璃窗',text:'窗格線索 '+unsafe,initiallyRevealed:false,revealWhen:[{kind:'flag',flag:'unlocked',value:true}],collectWhen:[{kind:'record',record:'archive_record',read:true}]},
+  {id:'secret_evidence',title:'FROM_HIDDEN_EVIDENCE',text:'SECRET_EVIDENCE_BODY',initiallyRevealed:false,revealWhen:[{kind:'flag',flag:'permission',value:true}],collectWhen:[]}
+ ];
+ x.records=[
+  {id:'archive_record',title:'A-17 檔案',text:'READ_ONLY_ARCHIVE_BODY '+unsafe,tokens:['A-17','窗格'],when:[{kind:'evidence',evidence:'map',status:'collected'}],effects:[{type:'set_flag',flag:'unlocked',value:true},{type:'reveal_evidence',evidence:'window'},{type:'collect_evidence',evidence:'window'},{type:'unlock_note',note:'followup'}]},
+  {id:'secret_record',title:'FROM_HIDDEN_RECORD',text:'SECRET_RECORD_BODY',tokens:['A-17'],when:[{kind:'flag',flag:'permission',value:true}],effects:[]}
+ ];
+ x.notes=[{id:'first_note',title:'初始筆記',text:'已經知道',initiallyUnlocked:true,when:[]},{id:'followup',title:'追蹤記錄',text:'明天再查',initiallyUnlocked:false,when:[{kind:'evidence',evidence:'window',status:'collected'}]},{id:'secret_note',title:'FROM_HIDDEN_NOTE',text:'SECRET_NOTE_BODY',initiallyUnlocked:false,when:[{kind:'flag',flag:'permission',value:true}]}];
+ x.dialogue=[{page:'greeting',variants:[{id:'warm_reply',tone:'warm',text:'現在我懂你的意思。',when:[{kind:'trace_order',traces:['mentor_trace','listener_trace'],mode:'exact'},{kind:'tone',tone:'warm',op:'gte',value:50}]}]}];
+ p.scenes[0].choices[0].interactionWhen=[{kind:'record',record:'archive_record',read:false}];
+ p.scenes[0].choices[1].interactionWhen=[{kind:'note',note:'followup',unlocked:true}];
+ p.scenes[1].choices[0].interactionWhen=[{kind:'record',record:'archive_record',read:false}];
+ const ev=(id,kind,target,once,checks,actions)=>({...event(id,kind,target,once,[],[]),interactionWhen:checks,interactionActions:actions});
+ p.events=[
+  ev('capture_mentor','scene_enter','intro',true,[],[{type:'trace_add',trace:'mentor_trace'}]),
+  {...ev('become_informed','scene_enter','intro',true,[{kind:'record',record:'archive_record',read:true}],[]),effects:[effect('informed','set',true)]},
+  {...ev('search_archive','choice','investigate',true,[],[{type:'collect_evidence',evidence:'map'},{type:'search',query:'Ａ-１７ 窗格'}]),rpgActions:[{type:'wait',minutes:5}]},
+  {...ev('read_archive','choice','read',true,[],[{type:'read_record',record:'archive_record'},{type:'trace_add',trace:'listener_trace'},{type:'write_note',note:'memo',title:'我的備忘',text:'已閱讀資料'}]),rpgActions:[{type:'wait',minutes:10}]}
+ ];
+ return p;
+}
+function runInteractionTests(){
+ const p=interactionFixture(),pre=W.preflight(p);assert.deepEqual(pre.errors,[]);assert(pre.warnings.some(x=>x.includes('不適合保密')));
+ let core=C.start(p);const a=W.createRuntime(p);
+ function same(){assert.deepEqual(a.snapshot(),core);assert.deepEqual(a.dialogue(),C.dialogue(p,core));assert.deepEqual(a.interactionView(),I.view(p,core.interaction));}
+ function step(cmd=null){a.advance(cmd);core=C.next(p,core,cmd);same();}
+ same();assert.equal(a.view().text,'初次見面');assert.equal(a.interactionView().traceOrder[0].id,'mentor_trace');
+ assert(!JSON.stringify(a.interactionView()).includes('FROM_HIDDEN'));
+ step();assert.deepEqual(a.options().map(x=>x.id),['investigate']);
+ step('investigate');assert.equal(a.rpgState().time,5);assert.equal(a.interactionView().records[0].title,'A-17 檔案');assert(!a.interactionView().records[0].read);assert(!JSON.stringify(a.interactionView()).includes('READ_ONLY_ARCHIVE_BODY'));
+ const beforeRead=a.snapshot(),beforeSave=a.serialize();
+ step();step('read');
+ assert.equal(a.rpgState().time,15);assert.equal(a.view().text,'現在我懂你的意思。');assert.equal(a.dialogue().tone,'warm');assert.equal(a.snapshot().state.informed,true);
+ assert.deepEqual(a.interactionView().traceOrder.map(t=>t.id),['mentor_trace','listener_trace']);
+ assert.equal(a.interactionView().toneScores.warm,50);
+ assert(a.interactionView().notes.some(n=>n.id==='followup'));assert(a.interactionView().evidence.some(e=>e.id==='window'&&e.collected));assert(a.interactionView().records[0].text.includes('READ_ONLY_ARCHIVE_BODY'));
+ assert(!JSON.stringify(a.interactionView()).includes('FROM_HIDDEN'));
+ const afterRead=a.snapshot(),saved=a.serialize(),b=W.createRuntime(p);b.load(saved);assert.deepEqual(b.snapshot(),afterRead);assert.deepEqual(b.dialogue(),a.dialogue());assert.deepEqual(b.interactionView(),a.interactionView());
+ a.rollback();a.rollback();assert.deepEqual(a.snapshot(),beforeRead);assert(!a.interactionView().records[0].read);assert(!JSON.stringify(a.interactionView()).includes('READ_ONLY_ARCHIVE_BODY'));
+ a.load(saved);core=C.start(p);for(const cmd of JSON.parse(saved).route)core=C.next(p,core,cmd);same();
+ step();assert.deepEqual(a.options().map(x=>x.id),['finish']);step('finish');assert.equal(a.view().kind,'page');
+ const forged=JSON.parse(saved);forged.route[1]='finish';const original=a.serialize();assert.throws(()=>a.load(JSON.stringify(forged)));assert.equal(a.serialize(),original);
+ b.load(beforeSave);assert.deepEqual(b.snapshot(),beforeRead);
+ const changed=interactionFixture();changed.interaction.notes[0].text+='變更';assert.throws(()=>W.createRuntime(changed).load(saved),/不相容/);
+ const failure=interactionFixture();failure.events.find(e=>e.id==='read_archive').interactionActions.unshift({type:'collect_evidence',evidence:'secret_evidence'});
+ let failPos=C.start(failure);for(const cmd of [null,'investigate',null])failPos=C.next(failure,failPos,cmd);const prior=JSON.stringify(failPos);
+ assert.throws(()=>C.next(failure,failPos,'read'),/敘事互動/);assert.equal(JSON.stringify(failPos),prior);assert.equal(failPos.rpg.time,5);
+ assert(W.preflight(failure).errors.some(x=>x.includes('敘事互動')));assert.throws(()=>W.compile(failure),/敘事互動/);
+ const unknown=interactionFixture();unknown.events[0].interactionActions.push({type:'eval',code:'bad'});assert.throws(()=>W.compile(unknown));
+ const html=W.compile(p);assert(html.includes('id="interaction-panel"'));assert(!html.includes(unsafe));assert(html.includes('\u003c/script\u003e'));
+ console.log('OK Web narrative interaction: exact Core state/dialogue, gated choices, hidden view, ordered traces, authored search/read/note, cross-module failure refusal and replay.');
+}
+if(require.main===module){if(process.argv[2]==='--fixture')fs.writeFileSync(process.argv[3],W.compile(fixture()),'utf8');else if(process.argv[2]==='--media-fixture'){const {p,media}=mediaFixture();fs.writeFileSync(process.argv[3],W.compile(p,{media}),'utf8');}else if(process.argv[2]==='--rpg-fixture')fs.writeFileSync(process.argv[3],W.compile(rpgFixture()),'utf8');else if(process.argv[2]==='--interaction-fixture')fs.writeFileSync(process.argv[3],W.compile(interactionFixture()),'utf8');else runTests();}
+module.exports={fixture,mediaFixture,rpgFixture,interactionFixture};
