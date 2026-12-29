@@ -18,5 +18,11 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     cell=page.locator('#tables details').nth(1).locator('label').filter(has_text='名稱').locator('input');cell.fill('Sample');cell.press('Tab')
     with page.expect_download() as saved:page.locator('#save').click()
     file=Path(t)/'sample.json';saved.value.save_as(file);d=json.loads(file.read_text());cid=d['tables'][0]['columns'][0]['id'];assert d['tables'][0]['rows'][0]['values'][cid]=='Sample' and d['events'][0]['effects'][0]['value']==5
+    page.locator('#rpg').get_by_role('button',name='啟用 RPG 模組').click()
+    page.locator('#rpg').get_by_role('button',name='重置試玩').click()
+    page.locator('#rpg').get_by_role('button',name='執行 RPG 動作').click()
+    assert '"time": 30' in page.locator('#rpg').inner_text()
+    page.locator('#rpg').get_by_role('button',name='撤回 RPG 動作').click()
+    assert '"time": 0' in page.locator('#rpg').inner_text()
     assert not errors,errors;b.close()
 print('OK offline workbench: event author and replay, int variable, visual table edit, JSON contents.')
