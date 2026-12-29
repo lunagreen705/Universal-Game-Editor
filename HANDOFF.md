@@ -1,7 +1,7 @@
 # 開發交接
 
-- 版本：0.12.0
-- 本版：可攜動態玩家命令 v2、原始 Web 媒體／語系綁定及可驗證路線；作者專案及明確選取核准媒體安全封包、SHA-256/CRC、獨立匯入候選；RPG 職業成長表單與作者事件動作選擇器；IWT 選定留痕 recency/語氣/旗標元件無損規則候選；Godot 4.8 定時音訊與單次音效；Ren’Py Graph AV 獨立 PNG 50ms 視覺＋RPG／互動狀態圖。
-- 0.11 [三平台及19套真實離線瀏覽器QA](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52453549734) 全通過；[Ren’Py Graph Windows/Linux 原生](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52453215323) 通過；Godot 4.8 靜態與定時視覺原生通過。0.12 本機 Node、Chromium、Godot 定時音效真實原生及 Ren’Py Graph AV Python parity；[Ren’Py Graph AV Windows/Linux 8.6.2 原生 QA](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52454003858) 通過；主線遠端 QA 待核對。
-- 限制：Unity 原生 C#／Unity Editor、Unreal Editor 封裝須合法 SDK；純 C++17 runtime 已實測。自由玩家指令僅 Web／獨立試玩；其他引擎拒絕。Godot 定時音效 20Hz 邏輯、不保證音訊樣本游標或精確聽覺播放；Ren’Py Graph AV 限 PNG、無音訊。IWT / Venus 選定元件轉譯不是完整遊戲移植，未支援動態語義保留。正式放行需使用者最終核准。原兩遊戲倉庫不改動。
-- 下一步：剩餘引擎能力、未移植語義與核准範圍；私人 ZIP 非公開發布。
+- 版本：0.13.0
+- 本版：製作就緒報告，實際引擎預檢及人工驗收界線；RPG 事件視覺化動作與順序編輯；新版圖引擎文字路線進度橋接；Godot 原生閱讀器；Ren’Py Graph AV Audio 即時 PCM WAV 音軌模式；Unity 獨立 C# Runtime 實際 .NET 8 編譯／執行。
+- 0.12 [三平台及22套離線瀏覽器](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52454788966) 全通過（64 Node）；[Ren’Py Graph AV 原生雙平台](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52454003858) 通過；Godot 4.8 定時音效實際原生通過。0.13 [真正 .NET 8 C# 編譯執行](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52454827949) 成功，使用 test-only JsonUtility shim，非 Unity Editor；Godot 閱讀器原生通過。[新 Ren’Py Graph AV Audio Windows/Linux 原生](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52455658697) 通過；使用精確可攜 JSON 槽取代會復活舊音效的 native pickle 音訊狀態。主線 QA 待核對。
+- 仍待真人／引擎條件：合法安裝 Unity、Unreal Editor，原生工作區及封裝、各目標 OS 實際發行；完整 IWT／Venus 舊遊戲的動態語義、正式作者內容、資產核准及完整遷移驗收；Ren’Py 新音訊限即時 loop/one-shot（非樣本級）；自由玩家命令只在 Web／獨立試玩時可執行；傳統固定圖引擎拒絕自由命令；不假裝路線掃描能驗證任意自由輸入。
+- 私人 ZIP 只含工具，不包含兩原始遊戲／原稿／素材，原倉庫保持不變。正式版本發行與最終遊戲內容由總監確認。

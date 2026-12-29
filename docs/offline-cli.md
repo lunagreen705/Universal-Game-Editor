@@ -78,3 +78,5 @@ CLI 測試以真正的 Node 子程序在臨時獨立來源、素材與輸出資�
 0.11：另可使用 `--engine godot-timed`，支援 50ms 取樣視覺演出及即時循環 PCM WAV，媒體參數同 Godot AV。
 
 0.12：新增 `--engine godot-timed-audio` 及 `--engine renpy-graph-av`；使用各自獨立能力合約及核准素材根目錄。Ren’Py Graph AV 僅支援 PNG 視覺，Godot 音訊僅限合約 PCM。
+
+0.13 新增 `--engine godot-reader`（既有定時音畫加上原生閱讀器）及 `--engine renpy-graph-av-audio`（PNG 與即時 PCM WAV）。明確核准素材、輸出檔保護與各格式上限保持不變。

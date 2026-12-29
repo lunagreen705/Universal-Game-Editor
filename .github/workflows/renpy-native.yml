@@ -2,7 +2,7 @@ name: RenPy private native acceptance
 on:
   workflow_dispatch:
   push:
-    branches: [qa/native-renpy, qa/native-renpy-graph, qa/native-renpy-graph-av]
+    branches: [qa/native-renpy, qa/native-renpy-graph, qa/native-renpy-graph-av, qa/native-renpy-graph-av-audio]
 permissions:
   contents: read
 jobs:
@@ -45,6 +45,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
           xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_graph_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
           xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_graph_av_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
+          xvfb-run -a -s "-screen 0 1920x1080x24" python tests/renpy_graph_av_audio_native.py "$RUNNER_TEMP/renpy-8.6.2-sdk"
       - name: Native Windows
         if: runner.os == 'Windows'
         env:
@@ -56,3 +57,5 @@ jobs:
           python tests/renpy_graph_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/renpy_graph_av_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/renpy_graph_av_audio_native.py "$env:RUNNER_TEMP/renpy-8.6.2-sdk"

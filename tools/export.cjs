@@ -11,10 +11,12 @@ const Web = require('../src/web-adapter.js');
 const Renpy = require('../src/renpy.js');
 const RenpyGraph = require('../src/renpy-graph.js');
 const RenpyGraphAV = require('../src/renpy-graph-av.js');
+const RenpyGraphAVAudio = require('../src/renpy-graph-av-audio.js');
 const Godot = require('../src/godot-adapter.js');
 const GodotAV = require('../src/godot-av.js');
 const GodotTimed = require('../src/godot-timed.js');
 const GodotTimedAudio = require('../src/godot-timed-audio.js');
+const GodotReader = require('../src/godot-reader.js');
 const Unity = require('../src/unity-adapter.js');
 const Unreal = require('../src/unreal-adapter.js');
 
@@ -34,10 +36,12 @@ const ADAPTERS = Object.freeze({
   renpy: {adapter:Renpy,extension:'.zip',required:Renpy.neededMedia,build:(p,o)=>Zip.zip(Renpy.buildProject(p,o))},
   'renpy-graph': {adapter:RenpyGraph,extension:'.zip',build:p=>Zip.zip(RenpyGraph.compile(p))},
   'renpy-graph-av': {adapter:RenpyGraphAV,extension:'.zip',required:RenpyGraphAV.neededMedia,build:(p,o)=>Zip.zip(RenpyGraphAV.compile(p,o))},
+  'renpy-graph-av-audio': {adapter:RenpyGraphAVAudio,extension:'.zip',required:RenpyGraphAVAudio.neededMedia,build:(p,o)=>Zip.zip(RenpyGraphAVAudio.compile(p,o))},
   godot: {adapter:Godot,extension:'.zip',build:p=>Zip.zip(Godot.compile(p))},
   'godot-av': {adapter:GodotAV,extension:'.zip',required:GodotAV.neededMedia,build:(p,o)=>Zip.zip(GodotAV.compile(p,o))},
   'godot-timed': {adapter:GodotTimed,extension:'.zip',required:GodotTimed.neededMedia,build:(p,o)=>Zip.zip(GodotTimed.compile(p,o))},
   'godot-timed-audio': {adapter:GodotTimedAudio,extension:'.zip',required:GodotTimedAudio.neededMedia,build:(p,o)=>Zip.zip(GodotTimedAudio.compile(p,o))},
+  'godot-reader': {adapter:GodotReader,extension:'.zip',required:GodotReader.neededMedia,build:(p,o)=>Zip.zip(GodotReader.compile(p,o))},
   unity: {adapter:Unity,extension:'.zip',build:p=>Zip.zip(Unity.compile(p))},
   unreal: {adapter:Unreal,extension:'.zip',build:p=>Zip.zip(Unreal.compile(p))}
 });
@@ -45,7 +49,7 @@ const ADAPTERS = Object.freeze({
 function usage() {
   return [
     'UGE 離線匯出工具',
-    'node tools/export.cjs --engine web|renpy|renpy-graph|renpy-graph-av|godot|godot-av|godot-timed|godot-timed-audio|unity|unreal --project INPUT.json --output NEW.html|NEW.zip [--media-root DIRECTORY]',
+    'node tools/export.cjs --engine web|renpy|renpy-graph|renpy-graph-av|renpy-graph-av-audio|godot|godot-av|godot-timed|godot-timed-audio|godot-reader|unity|unreal --project INPUT.json --output NEW.html|NEW.zip [--media-root DIRECTORY]',
     '輸出目錄必須已存在，且不得位於來源 JSON 的目錄、素材根目錄或編輯器倉庫內。',
     '只建立不存在的明確輸出檔，Web/RenPy/Godot AV 只讀取作者指定根目錄內被引用的核准素材。'
   ].join('\n');

@@ -23,3 +23,5 @@
 已執行 `node --test tests/unity-adapter.test.cjs`：完整狀態圖與原核心每條邊及位置快照比對、once 事件循環、RPG 不同 RNG/交易路線、型別 DTO（最大安全整數、布林、跨表引用、缺值和 null 區分）、留痕順序及作者對話變體、當前已讀/解鎖投影、確定性輸出、靜態專案結構/ZIP、未知欄位／失敗交易／超限拒絕。測試用合成資料。
 
 **截至本版，雲端環境沒有可用 Unity Editor，也沒有 dotnet/csc/mcs/mono C# 編譯器。尚未編譯執行 C#，不能宣稱原生 Unity 已驗收。** 在已安裝且合法啟用的 Unity Editor 環境，指定 `UNITY_EDITOR` 後執行 `python tests/unity_native.py`。腳本從舊敘事及擴充功能兩套生成工程匯入、編譯 C#，再實際測試合法路線、RPG 交易狀態、型別欄位與防禦性副本、作者互動可見性、回退、存檔復原與不相容拒絕。如果沒有合法安裝或正確驗證標記，腳本會失敗而非假裝通過。此測試不下載、不申請授權或登入。此處僅檢查 Python 測試腳本語法及 JS 資料驗證，尚未執行 Unity 二進位測試。
+
+0.13：真實 .NET 8 SDK 編譯生成 Runtime，使用 test-only JsonUtility shim，執行完整狀態與存檔測試通過；詳細見 [獨立 C# 驗收](unity-dotnet.md)。Unity Editor／原生 JsonUtility／封裝仍未驗。

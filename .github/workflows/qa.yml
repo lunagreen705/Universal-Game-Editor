@@ -66,6 +66,10 @@ jobs:
           "$RUNNER_TEMP/uge-test/bin/python" tests/project_archive_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/progression_ui_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/author_workflow_012_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/rpg_event_ui_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/readiness_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/author_workflow_013_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/editor_package.py
           python tests/renpy_graph_native.py --parity-only
           python tests/renpy_graph_av_native.py --parity-only
+          python tests/renpy_graph_av_audio_native.py --parity-only
