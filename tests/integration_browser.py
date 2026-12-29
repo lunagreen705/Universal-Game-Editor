@@ -1,5 +1,5 @@
 """End-to-end authoring across integrated modules, including generated offline player."""
-import os,json,tempfile
+import os,json,tempfile,zipfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1]
@@ -16,11 +16,18 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     page.locator('#addChoice').click();page.locator('#scan').click();assert '"visited": 2' in page.locator('#report').inner_text()
     with page.expect_download() as x:page.locator('#web').click()
     game=Path(t)/'game.html';x.value.save_as(game);assert 'Integrated author project' in game.read_text(encoding='utf8')
+    with page.expect_download() as x:page.locator('#godot').click()
+    godot=Path(t)/'godot.zip';x.value.save_as(godot)
+    with zipfile.ZipFile(godot) as archive:assert archive.testzip() is None and 'project.godot' in archive.namelist() and 'story.json' in archive.namelist()
     projectid=page.locator('#recoverSelect option').nth(1).get_attribute('value')
     page.reload();page.locator('#recoverSelect').select_option(projectid);page.locator('#recover').click()
     assert page.locator('#title').input_value()=='Integrated author project' and page.locator('#scenes button').count()==2
     page.locator('#direction').get_by_label('演出 cue 類型').select_option('camera.set');page.locator('#direction').get_by_role('button',name='＋演出 cue').click()
     assert page.locator('#direction').get_by_label('演出 cue 1 JSON').count()==1
+    page.locator('#start').click();assert page.locator('#storyStage').get_by_role('img',name='敘事演出舞台').count()==1
+    page.locator('#storyStage').get_by_role('button',name='完成演出').click()
+    page.locator('#play').get_by_role('button',name='下一頁').click();page.locator('#back').click()
+    assert page.locator('#storyStage').get_by_label('敘事演出時間').count()==1
     with page.expect_download() as x:page.locator('#save').click()
     draft=Path(t)/'author.json';x.value.save_as(draft);data=json.loads(draft.read_text());assert data['scenes'][0]['pages'][0]['cues'][0]['type']=='camera.set'
     # No source repository files needed: synthetic actual IWT restricted schema.
@@ -29,6 +36,17 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     page.locator('#acceptLegacy').wait_for(state='visible');page.wait_for_function("!document.querySelector('#acceptLegacy').disabled")
     assert page.locator('#title').input_value()=='Integrated author project' # inspect only
     page.locator('#acceptLegacy').click();assert page.locator('#title').input_value()=='Imported synthetic story'
+    with page.expect_download() as x:page.locator('#save').click()
+    base=Path(t)/'base.json';x.value.save_as(base);candidate=json.loads(base.read_text());candidate['title']='Reviewed change'
+    patch=Path(t)/'candidate.json';patch.write_text(json.dumps(candidate),encoding='utf8');page.locator('#reviewFile').set_input_files(str(patch));page.wait_for_function("!document.querySelector('#reviewApply').disabled")
+    assert page.locator('#title').input_value()=='Imported synthetic story'
+    page.locator('#reviewApply').click();assert page.locator('#title').input_value()=='Reviewed change'
+    with page.expect_download() as x:page.locator('#exportLocale').click()
+    locale=Path(t)/'locale.json';x.value.save_as(locale);catalog=json.loads(locale.read_text())
+    for entry in catalog['entries']:entry['translation']='Translated '+entry['source']
+    locale.write_text(json.dumps(catalog),encoding='utf8');page.locator('#localeFile').set_input_files(str(locale));page.wait_for_function("!document.querySelector('#exportLocalized').disabled")
+    with page.expect_download() as x:page.locator('#exportLocalized').click()
+    localized=Path(t)/'localized.json';x.value.save_as(localized);assert json.loads(localized.read_text())['title']=='Translated Reviewed change' and page.locator('#title').input_value()=='Reviewed change'
     assert not errors,errors
     b.close()
 print('OK integration: graph, undo/redo, browser recovery, Web export, direction cue, strict legacy preview and import.')

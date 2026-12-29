@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),C=require('../src/core.js'),R=require('../src/renpy.js');
+const p=C.fresh(),s=p.scenes[0],end=C.scene('Ending');s.pages[0].text='Start.';end.pages[0].text='End.';p.scenes.push(end);
+p.variables=[{id:'n',name:'Number',type:'int',min:0,max:100,initial:0}];
+const add=value=>({variable:'n',op:'add',value});const event=(id,kind,target,once,effects,when=[])=>({id,name:id,trigger:{kind,target},once,effects,when});
+p.events=[event('evt_scene','scene_enter',s.id,true,[add(2)]),event('evt_page','page_enter',s.pages[0].id,false,[add(3)]),event('evt_choice','choice','choice_go',true,[add(11)],[{variable:'n',op:'gte',value:5}]),event('evt_target','scene_enter',end.id,false,[add(23)])];
+s.pages[0].effects=[add(1)];s.choices=[{id:'choice_go',label:'Continue',target:end.id,when:[{variable:'n',op:'eq',value:6}],effects:[add(7)]}];
+const x=C.start(p);assert.equal(x.state.n,6);assert.deepEqual(x.firedEvents,['evt_scene']);const y=C.next(p,C.next(p,x),'choice_go');assert.equal(y.state.n,47);assert.deepEqual(y.firedEvents,['evt_choice','evt_scene']);
+const r=R.compile(p);assert(r.indexOf('if "evt_scene" not in uge_fired')<r.indexOf(' + (1)'));assert(r.includes('if "evt_choice" not in uge_fired'));assert(r.includes('uge_fired = sorted(uge_fired + ["evt_choice"])'));
+let bad=C.clone(p);bad.rpg={};assert.throws(()=>R.compile(bad));bad=C.clone(p);bad.scenes[0].pages[0].unsupported='value';assert.throws(()=>R.compile(bad),/尚不支援/);
+if(process.argv.includes('--fixture'))fs.writeFileSync(process.argv[process.argv.indexOf('--fixture')+1],r,'utf8');
+console.log('OK RenPy generated deterministic narrative event order, conditions and unsupported feature refusal.');

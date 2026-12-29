@@ -74,6 +74,11 @@ function validate(p){
  }
  return {errors,warnings};
 }
+// Fixed-source self-contained pure runtime for static adapters. compile assumes a validated page.
+function portableRuntime(){
+ 'use strict';
+ const channels=['bgm','ambience','sfx','voice'];
+ const clone=x=>JSON.parse(JSON.stringify(x)),number=(x,a,b)=>typeof x==='number'&&Number.isFinite(x)&&x>=a&&x<=b;
 function initial(){return {sprites:[],camera:{x:0.5,y:0.5,zoom:1},audio:Object.fromEntries(channels.map(ch=>[ch,{asset:null,volume:1,loop:false,elapsedMs:0}])),transition:null};}
 function listOrdered(page){return page.cues.map((c,index)=>({c,index})).sort((a,b)=>a.c.at-b.c.at||a.index-b.index).map(x=>clone(x.c));}
 function duration(page,ordered=listOrdered(page)){return page.direction?.durationMs??Math.max(1000,...ordered.map(c=>c.at+(c.durationMs??0)));}
@@ -123,12 +128,18 @@ function replay(timeline,time){
  return {sprites:sortSprites(sprites),camera,audio,transition};
 }
 function sample(timeline,time){if(!timeline||!number(time,0,Number.MAX_SAFE_INTEGER))throw Error('試演時間無效');return replay(timeline,Math.min(time,timeline.durationMs));}
+function compile(page,prior=initial()){
+ const cues=listOrdered(page),timeline={durationMs:duration(page,cues),cues,initial:clone(prior)};
+ timeline.end=sample(timeline,timeline.durationMs);return timeline;
+}
+return {initial,compile,sample};
+}
+const runtime=portableRuntime(),initial=runtime.initial,sample=runtime.sample;
 function compilePage(project,page,prior=initial()){
  const v=validate(project);if(v.errors.length)throw Error(v.errors.join('；'));
  // Only compile an actual page in this project; an unrelated page cannot bypass validation.
  if(!project.scenes.some(s=>Array.isArray(s?.pages)&&s.pages.includes(page)))throw Error('演出頁不屬於專案');
- const cues=listOrdered(page),timeline={durationMs:duration(page,cues),cues,initial:clone(prior)};
- timeline.end=sample(timeline,timeline.durationMs);return timeline;
+ return runtime.compile(page,prior);
 }
 // Header signature checks only (not a full decode or a codec playback guarantee).
 function signatureMatches(path,head){
@@ -187,5 +198,5 @@ function preset(type,cueId,assetId=null){
   default:throw Error('未知 cue 類型');
  }
 }
-return {types,channels,roles,validate,initial,compilePage,sample,auditFileManifest,safeMediaPath,signatureMatches,preset,maxMs,maxCues};
+return {types,channels,roles,validate,initial,compilePage,sample,portableRuntime,auditFileManifest,safeMediaPath,signatureMatches,preset,maxMs,maxCues};
 });

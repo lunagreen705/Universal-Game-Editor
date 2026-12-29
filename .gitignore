@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+node_modules/
+.godot/
+*.zip
+*.rpyc
+.DS_Store

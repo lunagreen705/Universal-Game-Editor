@@ -45,3 +45,6 @@ jobs:
           "$RUNNER_TEMP/uge-test/bin/python" tests/workbench_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/integration_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/web_adapter_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/direction_player_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/rpg_ui_browser.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/package_zip.py

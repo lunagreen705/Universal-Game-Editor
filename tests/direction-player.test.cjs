@@ -1,0 +1,27 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),C=require('../src/core.js'),D=require('../src/direction.js'),P=require('../src/direction-player.js');
+const p=C.fresh();p.assets.push({id:'actor',name:'Actor',kind:'image',path:'art/actor.png',status:'approved',notes:''},{id:'tone',name:'Tone',kind:'audio',path:'audio/tone.wav',status:'approved',notes:''});
+const a=p.scenes[0].pages[0],b=C.scene().pages[0];p.scenes[0].pages.push(b);
+a.direction={durationMs:2000};a.cues=[{id:'show',at:0,type:'sprite.set',slot:'hero',asset:'actor',layer:20,x:0.25,y:1,scale:1,opacity:1},{id:'camera',at:0,type:'camera.set',x:0.75,y:0.5,zoom:2,durationMs:2000},{id:'play',at:0,type:'audio.play',channel:'bgm',asset:'tone',loop:true,volume:1}];
+b.direction={durationMs:1000};b.cues=[{id:'move',at:0,type:'sprite.set',slot:'hero',asset:'actor',layer:20,x:0.75,y:1,scale:1,opacity:1,durationMs:1000},{id:'quiet',at:0,type:'audio.volume',channel:'bgm',volume:0.2,durationMs:1000}];
+let session=P.create(p);assert.deepEqual(P.sample(session),D.initial());assert.equal(P.snapshot(session).timeMs,0);
+session=P.enter(p,session,a);const start=P.snapshot(session);assert.deepEqual(P.sample(session),D.sample(D.compilePage(p,a),0));
+let before=P.seek(session,500);assert.equal(P.sample(before).camera.zoom,1.25);
+const snap=P.snapshot(before);assert.equal(snap.timeline,undefined);assert.deepEqual(P.snapshot(session),start);assert.deepEqual(P.restore(p,JSON.parse(JSON.stringify(snap))),before);
+let after=P.enter(p,before,b.id);assert.equal(P.sample(after).camera.zoom,2,'skip animation still commits previous terminal state');assert.equal(P.sample(after).audio.bgm.elapsedMs,2000);
+after=P.seek(after,500);assert.equal(P.sample(after).sprites[0].x,0.5);assert.equal(P.sample(after).audio.bgm.elapsedMs,2500);assert.equal(P.sample(after).audio.bgm.volume,0.6);
+const back=P.restore(p,snap);assert.equal(P.sample(back).camera.zoom,1.25);assert.equal(P.sample(back).audio.bgm.elapsedMs,500);assert.equal(P.sample(back).sprites[0].x,0.25);
+const replay=P.enter(p,P.restore(p,snap),b);assert.deepEqual(P.sample(P.finish(replay)),P.sample(P.finish(after)));
+assert.equal(P.seek(after,99999).timeMs,1000);assert.throws(()=>P.seek(after,-1),/時間/);assert.throws(()=>P.enter(p,after,'gone'),/不存在/);
+let other=C.clone(p);other.scenes[0].pages[0].cues[1].zoom=3;assert.throws(()=>P.restore(other,snap),/不相容/);assert.throws(()=>P.enter(other,before,b.id),/已改/);
+assert.throws(()=>P.restore(p,{...snap,timeMs:2001}),/超出/);
+assert.throws(()=>P.restore(p,{...snap,route:['gone']}),/不存在/);
+assert.throws(()=>P.restore(p,{...snap,route:Array(P.MAX_ROUTE+1).fill(a.id)}),/格式/);
+assert.throws(()=>P.create({...p,scenes:[...p.scenes,{id:'scene_other',pages:[{...a}]}]}),/重複/);
+// The fixed-source runtime must have identical behavior in an isolated global without catalog, author app or Node.
+const portable=vm.runInNewContext('('+D.portableRuntime.toString()+')()');
+const pt=portable.compile(JSON.parse(JSON.stringify(a)));
+assert.deepEqual(JSON.parse(JSON.stringify(pt)),D.compilePage(p,a));
+for(const t of [0,1,500,1000,1999,2000,4000])assert.deepEqual(JSON.parse(JSON.stringify(portable.sample(pt,t))),D.sample(D.compilePage(p,a),t));
+const pt2=portable.compile(JSON.parse(JSON.stringify(b)),pt.end);
+assert.deepEqual(JSON.parse(JSON.stringify(pt2)),D.compilePage(p,b,D.compilePage(p,a).end));
+console.log('OK pure narrative stage sessions, terminal-state carry, deterministic rollback and fixed-source standalone parity.');
