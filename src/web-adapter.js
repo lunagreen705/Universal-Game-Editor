@@ -1,4 +1,4 @@
-(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection);if(typeof module==='object')module.exports=api;else root.UGEWeb=api;})(globalThis,function(C,D){
+(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection,typeof module==='object'?require('./rpg.js'):root.UGERPG);if(typeof module==='object')module.exports=api;else root.UGEWeb=api;})(globalThis,function(C,D,R){
 'use strict';
 const MAX_STEPS=10000,MAX_SAVE_BYTES=2*1024*1024;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -49,9 +49,15 @@ function preflight(p,options={}){
  // Deliberately reject unsupported data rather than publish a silently altered game.
  // No user-controlled code is passed to the exported script.
  function keys(obj,allowed,where){if(!plain(obj)){errors.push('資料無效：'+where);return;}const extra=Object.keys(obj).filter(k=>!allowed.includes(k));if(extra.length)errors.push('Web 輸出不支援欄位：'+where+' / '+extra.join(', '));}
- keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events'],'專案');
+ keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events','rpg','rpgSeed'],'專案');
  for(const a of p.assets)keys(a,['id','name','kind','path','status','notes'],'素材 '+a.id);
- if(p.tables.length)errors.push('Web 輸出尚不支援資料表。');
+ if(p.rpg)warnings.push('RPG 狀態面板會向讀者顯示所有 RPG 角色與狀態、及本步動作結果；本版無隱藏角色／數值設定。');
+ if(p.tables.length)warnings.push('資料表將成為讀者可開啟的唯讀圖鑑；請確認表內沒有不宜公開給讀者的資料。');
+ for(const t of p.tables){
+  keys(t,['id','name','columns','rows'],'資料表 '+t.id);
+  for(const col of t.columns)keys(col,['id','name','type','required',...(col.type==='row'?['table']:[])],'資料表欄位 '+t.id+'/'+col.id);
+  for(const row of t.rows)keys(row,['id','values'],'資料表列 '+t.id+'/'+row.id);
+ }
  for(const ch of p.characters)keys(ch,['id','name'],'角色 '+ch.id);
  for(const v of p.variables)keys(v,['id','name','type','initial',...(v.type==='int'?['min','max']:v.type==='enum'?['options']:[])],'變數 '+v.id);
  const checkRules=(arr,where)=>{for(const r of arr)keys(r,['variable','op','value'],where);};
@@ -63,11 +69,12 @@ function preflight(p,options={}){
   }
   for(const ch of s.choices){keys(ch,['id','label','target','when','effects'],'選項 '+ch.id);checkRules(ch.when,'選項條件 '+ch.id);checkRules(ch.effects,'選項效果 '+ch.id);}
  }
- for(const e of p.events||[]){keys(e,['id','name','trigger','once','when','effects'],'事件 '+e.id);keys(e.trigger,['kind','target'],'事件觸發 '+e.id);checkRules(e.when,'事件條件 '+e.id);checkRules(e.effects,'事件效果 '+e.id);}
+ for(const e of p.events||[]){keys(e,['id','name','trigger','once','when','effects','rpgActions'],'事件 '+e.id);keys(e.trigger,['kind','target'],'事件觸發 '+e.id);checkRules(e.when,'事件條件 '+e.id);checkRules(e.effects,'事件效果 '+e.id);}
  if(errors.length)return {errors,warnings};
  const av=mediaCheck(p,options);errors.push(...av.errors);warnings.push(...av.warnings);
  if(errors.length)return {errors,warnings};
  const scan=C.scan(p);
+ errors.push(...(scan.errors||[]));
  if(scan.truncated)errors.push('路線掃描超過上限，請先簡化／修正。');
  if(scan.dead?.length)errors.push('存在無法繼續的選項場次：'+scan.dead.join(', '));
  if(scan.unreachable?.length)warnings.push('未抵達的場次：'+scan.unreachable.join(', '));
@@ -78,7 +85,7 @@ function preflight(p,options={}){
 // This function is source-authored, then embedded unchanged into the standalone
 // HTML. Story/rule content is JSON only. Node and browser exercise this very
 // same runtime; no eval, remote script, or user-controlled JavaScript.
-function portableRuntime(rawProject,D,mediaTag){
+function portableRuntime(rawProject,D,R,mediaTag){
  'use strict';
  const MAX_STEPS=10000,MAX_SAVE_BYTES=2*1024*1024;
  const clone=x=>JSON.parse(JSON.stringify(x));
@@ -96,36 +103,47 @@ function portableRuntime(rawProject,D,mediaTag){
  const fingerprint=(()=>{const s=canonical(p)+(mediaTag?'\0'+mediaTag:'');let a=2166136261,b=2246822507;for(let n=0;n<s.length;n++){const v=s.charCodeAt(n);a=Math.imul(a^v,16777619)>>>0;b=Math.imul(b^v,3266489909)>>>0;}return s.length+'-'+a.toString(16).padStart(8,'0')+b.toString(16).padStart(8,'0');})();
  function apply(state,rules){const out={...state};for(const r of rules){const v=vars.get(r.variable);out[r.variable]=r.op==='set'?r.value:Math.min(v.max,Math.max(v.min,out[r.variable]+r.value));}return out;}
  function allowed(state,rules){return rules.every(r=>{const a=state[r.variable],b=r.value;switch(r.op){case 'eq':return a===b;case 'ne':return a!==b;case 'lt':return a<b;case 'lte':return a<=b;case 'gt':return a>b;case 'gte':return a>=b;default:return false;}});}
- function fire(kind,target,state,firedEvents){
+ function fire(kind,target,state,firedEvents,rpg,log){
   const matches=events.get(eventKey(kind,target))||[],done=new Set(firedEvents);
-  for(const e of matches){if((e.once&&done.has(e.id))||!allowed(state,e.when))continue;state=apply(state,e.effects);if(e.once)done.add(e.id);}
-  return {state,firedEvents:[...done].sort()};
+  for(const e of matches){
+   if((e.once&&done.has(e.id))||!allowed(state,e.when))continue;
+   state=apply(state,e.effects);
+   for(let i=0;i<(e.rpgActions||[]).length;i++){
+    const action=e.rpgActions[i];
+    try{const applied=R.apply(p,rpg,action);rpg=applied.state;log.push({event:e.id,name:e.name,action:clone(action),result:clone(applied.result)});}
+    catch(cause){const error=Error('事件 '+e.id+' RPG 動作 '+(i+1)+' 失敗：'+(cause?.message||String(cause)));error.code='UGE_RPG_EVENT';error.eventId=e.id;error.actionIndex=i;error.trigger={kind,target};error.detail=cause?.message||String(cause);throw error;}
+   }
+   if(e.once)done.add(e.id);
+  }
+  return {state,firedEvents:[...done].sort(),rpg};
  }
- function enter(scene,index,state,firedEvents,prior,sceneEnter=false){
+ function enter(scene,index,state,firedEvents,prior,sceneEnter=false,rpg=undefined,log=[]){
   const s=scenes.get(scene),pg=s.pages[index];
-  if(sceneEnter)({state,firedEvents}=fire('scene_enter',scene,state,firedEvents));
-  if(pg){state=apply(state,pg.effects);({state,firedEvents}=fire('page_enter',pg.id,state,firedEvents));}
+  if(sceneEnter)({state,firedEvents,rpg}=fire('scene_enter',scene,state,firedEvents,rpg,log));
+  if(pg){state=apply(state,pg.effects);({state,firedEvents,rpg}=fire('page_enter',pg.id,state,firedEvents,rpg,log));}
   const timeline=pg?D.compile(pg,prior):null;
-  return {scene,index,state,firedEvents,ended:false,stage:timeline?timeline.end:prior,timeline};
+  return {scene,index,state,firedEvents,ended:false,...(rpg!==undefined?{rpg}:{}),stage:timeline?timeline.end:prior,timeline,log};
  }
- function initial(){return enter(p.entry,0,Object.fromEntries(p.variables.map(v=>[v.id,v.initial])),[],D.initial(),true);}
+ function initial(){return enter(p.entry,0,Object.fromEntries(p.variables.map(v=>[v.id,v.initial])),[],D.initial(),true,p.rpg?R.initial(p,p.rpgSeed??1):undefined);}
  function move(pos,choice){
   if(pos.ended)throw Error('遊戲已結束。');
   const s=scenes.get(pos.scene);
-  if(pos.index<s.pages.length){if(choice!==null)throw Error('此處不是選擇點。');return enter(s.id,pos.index+1,pos.state,pos.firedEvents,pos.stage);}
+  if(pos.index<s.pages.length){if(choice!==null)throw Error('此處不是選擇點。');return enter(s.id,pos.index+1,pos.state,pos.firedEvents,pos.stage,false,pos.rpg);}
   if(s.choices.length){
    const c=s.choices.find(x=>x.id===choice&&allowed(pos.state,x.when));
    if(!c)throw Error('此選項目前不可用。');
-   const result=fire('choice',c.id,apply(pos.state,c.effects),pos.firedEvents);
-   return enter(c.target,0,result.state,result.firedEvents,pos.stage,true);
+   const log=[],result=fire('choice',c.id,apply(pos.state,c.effects),pos.firedEvents,pos.rpg,log);
+   return enter(c.target,0,result.state,result.firedEvents,pos.stage,true,result.rpg,log);
   }
   if(choice!==null)throw Error('此處不是選擇點。');
-  if(s.next)return enter(s.next,0,pos.state,pos.firedEvents,pos.stage,true);
-  return {...pos,ended:true};
+  if(s.next)return enter(s.next,0,pos.state,pos.firedEvents,pos.stage,true,pos.rpg);
+  return {...pos,ended:true,log:[]};
  }
  let route=[],history=[initial()];
  const current=()=>history[history.length-1];
- function snapshot(){const {stage,timeline,...narrative}=current();return clone(narrative);}
+ function snapshot(){const {stage,timeline,log,...narrative}=current();return clone(narrative);}
+ function rpgState(){return current().rpg===undefined?null:clone(current().rpg);}
+ function rpgLog(){return clone(current().log);}
  function direction(){const pos=current();return {durationMs:pos.timeline?.durationMs??0,active:!!pos.timeline};}
  function directionAt(ms=0){const pos=current();return pos.timeline?D.sample(pos.timeline,ms):clone(pos.stage);}
  function advance(choice=null){
@@ -158,16 +176,16 @@ function portableRuntime(rawProject,D,mediaTag){
   route=nextRoute;history=nextHistory;
   return snapshot();
  }
- return {snapshot,advance,rollback,restart,options,view,serialize,load,direction,directionAt,canRollback:()=>route.length>0,revision:fingerprint,projectId:p.id};
+ return {snapshot,advance,rollback,restart,options,view,serialize,load,direction,directionAt,rpgState,rpgLog,canRollback:()=>route.length>0,revision:fingerprint,projectId:p.id};
 }
-function createRuntime(p,options={}){const result=preflight(p,options);if(result.errors.length)throw Error(result.errors.join('\n'));return portableRuntime(p,D.portableRuntime(),mediaRevision(mediaCheck(p,options).normalized));}
+function createRuntime(p,options={}){const result=preflight(p,options);if(result.errors.length)throw Error(result.errors.join('\n'));return portableRuntime(p,D.portableRuntime(),R.portableRuntime(),mediaRevision(mediaCheck(p,options).normalized));}
 
-function playDocument(portableRuntime,portableDirection){
+function playDocument(portableRuntime,portableDirection,portableRpg){
  'use strict';
  const p=JSON.parse(document.getElementById('uge-project').textContent);
  const embedded=JSON.parse(document.getElementById('uge-media').textContent);
  const media=new Map(embedded.files.map(m=>[m.id,'data:'+m.mime+';base64,'+m.base64]));
- const player=portableRuntime(p,portableDirection(),embedded.revision),$=id=>document.getElementById(id);
+ const R=portableRpg(),player=portableRuntime(p,portableDirection(),R,embedded.revision),$=id=>document.getElementById(id);
  const hasVisual=p.scenes.some(s=>s.pages.some(pg=>pg.cues.some(c=>['sprite.set','sprite.remove','camera.set','transition'].includes(c.type))));
  const hasAudio=p.scenes.some(s=>s.pages.some(pg=>pg.cues.some(c=>c.type.startsWith('audio.'))));
  $('stage').hidden=!hasVisual;$('audio-toggle').hidden=!hasAudio;
@@ -240,6 +258,89 @@ function playDocument(portableRuntime,portableDirection){
   else for(const track of audio.values())track.node.pause();
  });
  function act(fn){try{fn();render();beginStage();status('');}catch(e){status(e.message,true);}}
+ const names=(list)=>new Map(list.map(x=>[x.id,x.name]));
+ const charNames=names(p.characters),assetMap=new Map(p.assets.map(a=>[a.id,a])),tableMap=new Map(p.tables.map(t=>[t.id,t]));
+ const rpgDefs=p.rpg,actorMap=new Map((rpgDefs?.actors??[]).map(a=>[a.id,a])),itemNames=names(rpgDefs?.items??[]),statNames=names(rpgDefs?.stats??[]),locationNames=names(rpgDefs?.locations??[]),skillNames=names(rpgDefs?.skills??[]);
+ const actorName=id=>charNames.get(actorMap.get(id)?.character)??id;
+ const itemName=id=>itemNames.get(id)??id;
+ const locName=id=>locationNames.get(id)??id;
+ function make(tag,text){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;}
+ function addOption(select,id,label){const opt=make('option',label);opt.value=id;select.append(opt);}
+ $('rpg-panel').hidden=!rpgDefs;
+ if(rpgDefs)for(const a of rpgDefs.actors)addOption($('rpg-actor-select'),a.id,actorName(a.id)+' ('+a.id+')');
+ function dataLine(parent,label,value){parent.append(make('dt',label),make('dd',String(value)));}
+ const listText=(obj,label)=>Object.entries(obj).map(([k,v])=>label(k,v)).join('、')||'無';
+ function rpgActionLine(entry){
+  const a=entry.action,r=entry.result,who=a.actor?actorName(a.actor)+'：':'',prefix=entry.name+' · '+who;
+  switch(a.type){
+  case 'equip':return prefix+'裝備 '+itemName(a.item)+'（'+r.slot+'）';
+  case 'unequip':return prefix+'卸下 '+itemName(r.item);
+  case 'consume':return prefix+'使用 '+itemName(a.item)+'；'+listText(r.stats,(k,v)=>(statNames.get(k)??k)+' '+v);
+  case 'trade':return prefix+(a.direction==='buy'?'購入 ':'出售 ')+itemName(a.item)+' × '+a.quantity+'；金額 '+r.total;
+  case 'check':return prefix+'檢定 '+(statNames.get(a.stat)??a.stat)+'；擲骰 '+r.roll+'，總值 '+r.total+' / 難度 '+a.difficulty+'，'+(r.success?'成功':'失敗');
+  case 'wait':return prefix+'經過 '+a.minutes+' 分鐘';
+  case 'travel':return prefix+'抵達 '+locName(r.location);
+  case 'combat_start':return prefix+'戰鬥開始，先行 '+actorName(r.actor);
+  case 'attack':return prefix+'攻擊 '+actorName(a.target)+'（'+(skillNames.get(a.skill)??a.skill)+'）：'+(r.hit?'命中，傷害 '+r.damage:'未命中')+'；剩餘 HP '+r.remainingHp;
+  case 'pass':return prefix+'略過回合';
+  default:throw Error('無法呈現未知 RPG 動作：'+a.type);
+  }
+ }
+ const logPageSize=40;let logPage=0;
+ function renderRpg(resetLog=false){
+  if(!rpgDefs)return;
+  const state=player.rpgState();if(!state)return;
+  const min=state.time%1440;
+  $('rpg-clock').textContent='第 '+(Math.floor(state.time/1440)+1)+' 天　'+String(Math.floor(min/60)).padStart(2,'0')+':'+String(min%60).padStart(2,'0')+'（累計 '+state.time+' 分鐘）';
+  const combat=state.combat;
+  $('rpg-combat').textContent=!combat?'未進行戰鬥':combat.winner===null?'第 '+combat.round+' 回合｜目前行動：'+actorName(combat.order[combat.turn])+'｜隊伍 '+combat.teams.map(t=>t.map(actorName).join('、')).join(' 對 '):'戰鬥結束｜獲勝隊伍：'+combat.teams[combat.winner].map(actorName).join('、');
+  const details=$('rpg-actor-details');details.replaceChildren();
+  const actorId=$('rpg-actor-select').value;
+  if(actorId){
+   const actor=R.describeActor(p,state,actorId);
+   dataLine(details,'所在地',locName(actor.location));dataLine(details,'金幣',actor.coins);
+   dataLine(details,'道具',listText(actor.items,(k,v)=>itemName(k)+' × '+v));
+   dataLine(details,'裝備',listText(actor.equipment,(k,v)=>k+'：'+itemName(v)));
+   for(const def of rpgDefs.stats){const actual=actor.stats[def.id],base=actor.baseStats[def.id];dataLine(details,def.name,actual===base?actual:actual+'（基礎 '+base+'）');}
+  }else dataLine(details,'角色','無');
+  const entries=player.rpgLog(),totalPages=Math.max(1,Math.ceil(entries.length/logPageSize));
+  if(resetLog)logPage=0;logPage=Math.min(logPage,totalPages-1);
+  $('rpg-log').replaceChildren(...entries.slice(logPage*logPageSize,(logPage+1)*logPageSize).map(e=>make('li',rpgActionLine(e))));
+  $('rpg-log-caption').textContent=entries.length?'本步 RPG 動作：'+entries.length+' 筆（第 '+(logPage+1)+' / '+totalPages+' 頁）':'本步沒有 RPG 動作';
+  $('rpg-log-prev').disabled=logPage===0;$('rpg-log-next').disabled=logPage>=totalPages-1;
+ }
+ $('rpg-actor-select').addEventListener('change',()=>renderRpg());
+ $('rpg-log-prev').addEventListener('click',()=>{logPage--;renderRpg();});
+ $('rpg-log-next').addEventListener('click',()=>{logPage++;renderRpg();});
+ $('catalog-panel').hidden=p.tables.length===0;
+ for(const table of p.tables)addOption($('catalog-select'),table.id,table.name+' ('+table.id+')');
+ const catalogPageSize=25;let catalogPage=0;
+ function cellText(col,value){
+  if(value===null||value===undefined)return '—';
+  switch(col.type){
+   case 'bool':return value?'是':'否';
+   case 'asset':{const a=assetMap.get(value);return a?a.name+' ('+a.id+'，'+a.status+')':String(value);}
+   case 'character':return (charNames.get(value)??value)+' ('+value+')';
+   case 'row':return (tableMap.get(col.table)?.name??col.table)+' / '+value;
+   default:return String(value);
+  }
+ }
+ function renderCatalog(){
+  if(!p.tables.length)return;
+  const table=tableMap.get($('catalog-select').value),target=$('catalog-table');
+  const pages=Math.max(1,Math.ceil(table.rows.length/catalogPageSize));catalogPage=Math.max(0,Math.min(catalogPage,pages-1));
+  const header=make('tr');header.append(make('th','列 ID'));
+  for(const col of table.columns)header.append(make('th',col.name+'（'+col.type+'）'));
+  const head=make('thead');head.append(header);const body=make('tbody');
+  for(const row of table.rows.slice(catalogPage*catalogPageSize,(catalogPage+1)*catalogPageSize)){const tr=make('tr'),id=make('th',row.id);id.scope='row';tr.append(id);for(const col of table.columns)tr.append(make('td',cellText(col,row.values[col.id])));body.append(tr);}
+  target.replaceChildren(head,body);
+  $('catalog-caption').textContent=table.rows.length+' 列 · 第 '+(catalogPage+1)+' / '+pages+' 頁';
+  $('catalog-prev').disabled=catalogPage===0;$('catalog-next').disabled=catalogPage===pages-1;
+ }
+ $('catalog-select').addEventListener('change',()=>{catalogPage=0;renderCatalog();});
+ $('catalog-prev').addEventListener('click',()=>{catalogPage--;renderCatalog();});
+ $('catalog-next').addEventListener('click',()=>{catalogPage++;renderCatalog();});
+ renderCatalog();
  function render(){
   const view=player.view();$('location').textContent=view.scene;$('speaker').textContent=view.kind==='page'?view.speaker:'';
   $('body').textContent=view.kind==='page'?view.text:view.kind==='ended'?'故事已結束。':'';
@@ -251,7 +352,7 @@ function playDocument(portableRuntime,portableDirection){
    if(!view.choices.length)$('body').textContent='目前沒有可選選項。';
    for(const opt of view.choices)$('choices').append(button(opt.label,()=>act(()=>player.advance(opt.id))));
   }
-  $('rollback').disabled=!player.canRollback();
+  $('rollback').disabled=!player.canRollback();renderRpg(true);
  }
  const storageKey='uge-web-save:'+player.projectId+':'+player.revision;
  $('rollback').addEventListener('click',()=>act(()=>player.rollback()));
@@ -274,9 +375,9 @@ function compile(p,options={}){
  // Fixed CSP disallows network, external assets, form submissions and embeds.
  // Source scripts are fixed module logic; all project content is in inert JSON.
  return '<!doctype html>\n<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-'+nonce+'\'; script-src-attr \'none\'; style-src \'unsafe-inline\'; connect-src \'none\'; img-src data:; media-src data:; base-uri \'none\'; form-action \'none\'; object-src \'none\'"><title>Universal Game Editor Web Export</title><style>\n'+
- ':root{color-scheme:dark;font:18px system-ui,sans-serif;background:#141922;color:#edf0f3}*{box-sizing:border-box}body{margin:0;padding:1rem}main{max-width:54rem;margin:2rem auto;background:#202b39;border:1px solid #485766;border-radius:1rem;padding:clamp(1rem,4vw,2.5rem)}h1{font-size:clamp(1.3rem,4vw,2rem);margin:.3em 0}#location{color:#a9becb}#speaker{font-weight:700;color:#d8c3a0;white-space:pre-wrap}#body{font-size:clamp(1.1rem,2.6vw,1.35rem);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;min-height:5rem}button{font:inherit;color:inherit;background:#304354;border:1px solid #94aab6;border-radius:.5rem;padding:.7rem 1rem;cursor:pointer;overflow-wrap:anywhere}button:hover,button:focus-visible{background:#425d69;outline:2px solid #e9cd93}button:disabled{opacity:.45;cursor:default}#choices{display:grid;gap:.65rem;margin:1rem 0}.toolbar{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1.5rem;font-size:.85rem}#status{color:#bad4bb;font-size:.9rem;min-height:1.4rem}#status.bad,#media-status{color:#ffb5ad}#stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#10151d;border-radius:.5rem;margin:1rem 0}#stage[hidden]{display:none}#world{position:absolute;inset:0;transform-origin:50% 50%}.sprite{position:absolute;display:grid;place-items:center}.sprite img{width:100%;height:100%}#overlay{position:absolute;inset:0;z-index:120;pointer-events:none}#media-status{white-space:pre-wrap;font-size:.9rem}footer{font-size:.78rem;color:#a9becb;margin:1rem 0 0}\n'+
- '</style></head><body><main><p id="location"></p><h1 id="game-title"></h1><div id="stage" role="img" aria-label="舞台演出" hidden><div id="world"></div><div id="overlay"></div></div><div id="audio-tracks" hidden></div><button type="button" id="audio-toggle" aria-pressed="false" hidden>啟用聲音</button><p id="media-status" role="status"></p><section aria-label="故事"><p id="speaker"></p><p id="body" aria-live="polite"></p><div id="choices" aria-label="遊戲操作"></div></section><div class="toolbar"><button type="button" id="rollback">回退</button><button type="button" id="restart">重新開始</button><button type="button" id="save-file">匯出存檔</button><button type="button" id="load-file">匯入存檔</button><input id="file" type="file" accept=".json,application/json" hidden><button type="button" id="quick-save">瀏覽器快存</button><button type="button" id="quick-load">讀取快存</button></div><p id="status" role="status"></p><footer>離線 Web 敘事與演出輸出 · Universal Game Editor</footer></main>\n'+
- '<script type="application/json" id="uge-project">'+content+'</script>\n<script type="application/json" id="uge-media">'+embedded+'</script>\n<script nonce="'+nonce+'">('+playDocument.toString()+')('+portableRuntime.toString()+','+D.portableRuntime.toString()+');</script>\n</body></html>\n';
+ ':root{color-scheme:dark;font:18px system-ui,sans-serif;background:#141922;color:#edf0f3}*{box-sizing:border-box}body{margin:0;padding:1rem}main{max-width:54rem;margin:2rem auto;background:#202b39;border:1px solid #485766;border-radius:1rem;padding:clamp(1rem,4vw,2.5rem)}h1{font-size:clamp(1.3rem,4vw,2rem);margin:.3em 0}#location{color:#a9becb}#speaker{font-weight:700;color:#d8c3a0;white-space:pre-wrap}#body{font-size:clamp(1.1rem,2.6vw,1.35rem);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;min-height:5rem}button{font:inherit;color:inherit;background:#304354;border:1px solid #94aab6;border-radius:.5rem;padding:.7rem 1rem;cursor:pointer;overflow-wrap:anywhere}button:hover,button:focus-visible{background:#425d69;outline:2px solid #e9cd93}button:disabled{opacity:.45;cursor:default}#choices{display:grid;gap:.65rem;margin:1rem 0}.toolbar{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1.5rem;font-size:.85rem}#status{color:#bad4bb;font-size:.9rem;min-height:1.4rem}#status.bad,#media-status{color:#ffb5ad}#stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#10151d;border-radius:.5rem;margin:1rem 0}#stage[hidden]{display:none}#world{position:absolute;inset:0;transform-origin:50% 50%}.sprite{position:absolute;display:grid;place-items:center}.sprite img{width:100%;height:100%}#overlay{position:absolute;inset:0;z-index:120;pointer-events:none}#media-status{white-space:pre-wrap;font-size:.9rem}#rpg-panel,#catalog-panel{border:1px solid #485766;border-radius:.5rem;padding:.7rem;margin:1rem 0}#rpg-panel summary,#catalog-panel summary{cursor:pointer;font-weight:700}#rpg-panel dl{display:grid;grid-template-columns:minmax(5rem,1fr) 2fr;gap:.3rem .6rem}#rpg-panel dd{margin:0;overflow-wrap:anywhere}#rpg-panel dt{color:#a9becb}#rpg-panel select,#catalog-panel select{background:#304354;color:inherit;padding:.5rem;font:inherit;max-width:100%}#catalog-wrap{overflow:auto;max-height:24rem}#catalog-table{border-collapse:collapse;width:100%;font-size:.85rem}#catalog-table th,#catalog-table td{border:1px solid #52606a;padding:.4rem;text-align:left;min-width:5rem;white-space:pre-wrap;overflow-wrap:anywhere}#catalog-table th{background:#304354}#rpg-log{font-size:.9rem;padding-left:1.4rem}footer{font-size:.78rem;color:#a9becb;margin:1rem 0 0}\n'+
+ '</style></head><body><main><p id="location"></p><h1 id="game-title"></h1><div id="stage" role="img" aria-label="舞台演出" hidden><div id="world"></div><div id="overlay"></div></div><div id="audio-tracks" hidden></div><button type="button" id="audio-toggle" aria-pressed="false" hidden>啟用聲音</button><p id="media-status" role="status"></p><section aria-label="故事"><p id="speaker"></p><p id="body" aria-live="polite"></p><div id="choices" aria-label="遊戲操作"></div></section><details id="rpg-panel" hidden open><summary>RPG 狀態</summary><p id="rpg-clock"></p><p id="rpg-combat"></p><label for="rpg-actor-select">角色</label> <select id="rpg-actor-select"></select><dl id="rpg-actor-details"></dl><p id="rpg-log-caption"></p><ol id="rpg-log"></ol><button type="button" id="rpg-log-prev">前一頁動作</button> <button type="button" id="rpg-log-next">下一頁動作</button></details><details id="catalog-panel" hidden><summary>資料圖鑑（唯讀）</summary><label for="catalog-select">資料表</label> <select id="catalog-select"></select><p id="catalog-caption"></p><div id="catalog-wrap"><table id="catalog-table"></table></div><button type="button" id="catalog-prev">前一頁資料</button> <button type="button" id="catalog-next">下一頁資料</button></details><div class="toolbar"><button type="button" id="rollback">回退</button><button type="button" id="restart">重新開始</button><button type="button" id="save-file">匯出存檔</button><button type="button" id="load-file">匯入存檔</button><input id="file" type="file" accept=".json,application/json" hidden><button type="button" id="quick-save">瀏覽器快存</button><button type="button" id="quick-load">讀取快存</button></div><p id="status" role="status"></p><footer>離線 Web 敘事與演出輸出 · Universal Game Editor</footer></main>\n'+
+ '<script type="application/json" id="uge-project">'+content+'</script>\n<script type="application/json" id="uge-media">'+embedded+'</script>\n<script nonce="'+nonce+'">('+playDocument.toString()+')('+portableRuntime.toString()+','+D.portableRuntime.toString()+','+R.portableRuntime.toString()+');</script>\n</body></html>\n';
 }
 return {compile,preflight,createRuntime,requiredMedia:neededMedia,MAX_STEPS,MAX_SAVE_BYTES,MAX_MEDIA_BYTES,MAX_IMAGE_BYTES,MAX_AUDIO_BYTES};
 });

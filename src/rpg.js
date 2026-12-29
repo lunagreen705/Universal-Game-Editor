@@ -1,4 +1,6 @@
-(function(root,f){const api=f();if(typeof module==='object')module.exports=api;else root.UGERPG=api;})(globalThis,function(){
+// The named factory is the single source of RPG semantics. Web exports embed its
+// exact source; it deliberately does not depend on any outer variable or browser APIs.
+(function(root,f){const api=f();api.portableRuntime=f;if(typeof module==='object')module.exports=api;else root.UGERPG=api;})(globalThis,function portableRuntime(){
 'use strict';
 const MAX=1000000,MAX_CLOCK=5256000,MAX_LIST=512;
 const rec=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -168,6 +170,15 @@ function statInternal(r,s,id,key){
  return clamp(n,d.min,d.max);
 }
 function effectiveStat(p,s,id,key){return statInternal(requireState(p,s),s,id,key);}
+// Build a plain snapshot of one actor with a single validation pass, preserving
+// exact runtime location and effective-stat semantics for UI status panels.
+function describeActor(p,s,id){
+ const r=requireState(p,s),a=lookup(s.actors,id),def=r.actors.find(x=>x.id===id);
+ if(!a||!def)throw Error('unknown actor');
+ return {actor:id,character:def.character,location:locationInternal(r,s,id),
+  stats:Object.fromEntries(r.stats.map(d=>[d.id,statInternal(r,s,id,d.id)])),baseStats:clone(a.stats),
+  items:clone(a.items),equipment:clone(a.equipment),coins:a.coins};
+}
 function draw(s,sides){
  // xorshift32 over nonzero 1..2^32-1, use rejection sampling over that population
  let n,limit=Math.floor(0xffffffff/sides)*sides;
@@ -251,5 +262,5 @@ function apply(p,state,a){
  }
  const v=validateState(p,s);if(v.errors.length)throw Error(v.errors.join('; '));return {state:s,result};
 }
-return {empty,validate,initial,validateState,apply,effectiveStat,location,MAX_CLOCK};
+return {empty,validate,initial,validateState,apply,effectiveStat,location,describeActor,MAX_CLOCK};
 });

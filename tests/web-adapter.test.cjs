@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const C=require('../src/core.js'),W=require('../src/web-adapter.js'),D=require('../src/direction.js');
+const C=require('../src/core.js'),W=require('../src/web-adapter.js'),D=require('../src/direction.js'),R=require('../src/rpg.js');
 const effect=(variable,op,value)=>({variable,op,value});
 const when=(variable,op,value)=>({variable,op,value});
 const page=(id,text,speaker=null,effects=[])=>({id,text,speaker,effects,cues:[]});
@@ -54,10 +54,10 @@ function runTests(){
  const html=W.compile(p);assert(html.startsWith('<!doctype html>'));assert(!html.includes(unsafe));assert(html.includes('\\u003c/script\\u003e'));assert(html.includes('Content-Security-Policy'));assert(!html.includes('<script src='));
  const match=html.match(/<script type="application\/json" id="uge-project">([^]*?)<\/script>/);assert(match);assert.deepEqual(JSON.parse(match[1]),p);
  const assertRefuse=(fn)=>{const q=fixture();fn(q);assert.throws(()=>W.compile(q));};
- assertRefuse(q=>q.rpg={});const authorOnly=fixture();authorOnly.assets.push({id:'asset1',kind:'image',name:'未完成',path:'x.png',status:'draft',notes:''});assert(W.preflight(authorOnly).warnings.some(x=>x.includes('不嵌入')));assertRefuse(q=>q.tables.push({id:'tbl',name:'Table',columns:[],rows:[]}));
+ assertRefuse(q=>q.rpg={});const authorOnly=fixture();authorOnly.assets.push({id:'asset1',kind:'image',name:'未完成',path:'x.png',status:'draft',notes:''});assert(W.preflight(authorOnly).warnings.some(x=>x.includes('不嵌入')));assertRefuse(q=>q.tables.push({id:'tbl',name:'Table',columns:[],rows:[],script:'unsafe'}));
  assertRefuse(q=>q.scenes[0].pages[0].cues.push({id:'q'}));assertRefuse(q=>q.scenes[0].foo='unhandled');assertRefuse(q=>q.scenes[0].choices[0].target='missing');
  const dead=fixture();dead.events=[];dead.scenes[0].choices=dead.scenes[0].choices.filter(x=>x.id==='leave');assert(W.preflight(dead).errors.length);
- runMediaTests();
+ runMediaTests();runRpgTests();
  console.log('OK Web export: core parity incl. events, deterministic replay, rollback, branch guards, compatibility and unsupported capability refusal, escaped project payload.');
 }
 function mediaFixture(){
@@ -109,5 +109,58 @@ function runMediaTests(){
  const html=W.compile(p,options);assert(html.includes('img-src data:; media-src data:'));assert(!html.includes('<img src="art/'));assert(html.includes('"mime":"image/png"'));
  console.log('OK embedded media: approved refs, image/audio mime/signature/limits, exact UGEDirection sample and rollback/save replay, changed bytes rejection.');
 }
-if(require.main===module){if(process.argv[2]==='--fixture')fs.writeFileSync(process.argv[3],W.compile(fixture()),'utf8');else if(process.argv[2]==='--media-fixture'){const {p,media}=mediaFixture();fs.writeFileSync(process.argv[3],W.compile(p,{media}),'utf8');}else runTests();}
-module.exports={fixture,mediaFixture};
+function rpgFixture(){
+ const p=fixture();p.rpg=R.empty();p.rpgSeed=98765;
+ p.characters.push({id:'merchant',name:'商人'},{id:'enemy',name:'敵人'});
+ const r=p.rpg;
+ r.stats=[{id:'hp',name:'生命',min:0,max:30,initial:30},{id:'attack',name:'攻擊',min:0,max:30,initial:5},{id:'defense',name:'防禦',min:0,max:50,initial:0}];r.hpStat='hp';r.slots=['hand'];
+ r.items=[{id:'sword',name:'劍',kind:'equipment',slot:'hand',bonuses:{attack:8}},{id:'potion',name:'藥水',kind:'consumable',effects:{hp:15}},{id:'gem',name:'寶石',kind:'material'}];
+ r.locations=[{id:'town',name:'城鎮'},{id:'forest',name:'森林'}];r.routes=[{id:'north',from:'town',to:'forest',minutes:60}];
+ r.skills=[{id:'slash',name:'斬擊',attackStat:'attack',defenseStat:'defense',damageCount:1,damageSides:6,damageBonus:20}];
+ const actor=(id,character,stats,items,coins,location)=>({id,character,stats,items,coins,location,equipment:{},schedule:[],skills:['slash']});
+ r.actors=[actor('hero','speaker_one',{hp:10},{sword:1,potion:1,gem:2},100,'town'),actor('vendor','merchant',{}, {potion:10},100,'town'),actor('foe','enemy',{hp:5},{},0,'forest')];
+ r.shops=[{id:'shop',actor:'vendor',offers:[{item:'potion',buy:8,sell:4}]}];
+ p.events.find(e=>e.id==='scene_once').rpgActions=[{type:'equip',actor:'hero',item:'sword'},{type:'consume',actor:'hero',item:'potion'},{type:'trade',actor:'hero',shop:'shop',item:'potion',direction:'buy',quantity:2},{type:'check',actor:'hero',stat:'attack',sides:20,difficulty:18}];
+ p.events.find(e=>e.id==='choice_once').rpgActions=[{type:'travel',actor:'hero',to:'forest'},{type:'combat_start',teams:[['hero'],['foe']]}];
+ const hit=event('battle','page_enter','bridge_text',true,[],[]);hit.rpgActions=[{type:'attack',actor:'hero',target:'foe',skill:'slash'}];p.events.push(hit);
+ const rest=event('rest','page_enter','finish_text',true,[],[]);rest.rpgActions=[{type:'wait',minutes:5}];p.events.push(rest);
+ // Typed static data is intentionally shown as a read-only reader catalog.
+ p.assets.push({id:'codex_art',name:'圖鑑圖',kind:'image',path:'art/codex.png',status:'approved',notes:''});
+ p.tables=[{id:'codex',name:'資料圖鑑',columns:[
+  {id:'text',name:'文字',type:'string',required:true},
+  {id:'value',name:'整數',type:'int',required:false},
+  {id:'flag',name:'布林',type:'bool',required:true},
+  {id:'person',name:'角色',type:'character',required:false},
+  {id:'asset',name:'素材',type:'asset',required:false},
+  {id:'related',name:'關聯',type:'row',table:'codex',required:false}
+ ],rows:Array.from({length:27},(_,i)=>({id:'row_'+i,values:{text:i===0?unsafe:'第 '+i+' 列',value:i,flag:i%2===0,person:'speaker_one',asset:'codex_art',related:'row_0'}}))}];
+ return p;
+}
+function runRpgTests(){
+ const p=rpgFixture(),pre=W.preflight(p);
+ assert.deepEqual(pre.errors,[]);assert(pre.warnings.some(x=>x.includes('唯讀圖鑑')));
+ let core=C.start(p);const a=W.createRuntime(p);
+ assert.deepEqual(a.snapshot(),core);
+ assert.equal(a.rpgState().actors.hero.stats.hp,25);assert.equal(a.rpgState().actors.hero.items.potion,2);assert.equal(a.rpgState().actors.hero.coins,84);
+ assert.equal(a.rpgLog().length,4);assert.equal(a.rpgLog()[3].result.type,'check');assert.equal(typeof a.rpgLog()[3].result.roll,'number');
+ const initial=a.serialize(),startRng=a.rpgState().rng;
+ function step(cmd=null){a.advance(cmd);core=C.next(p,core,cmd);assert.deepEqual(a.snapshot(),core);}
+ step();assert.equal(a.rpgLog().length,0);
+ step('repeat');assert.equal(a.rpgState().rng,startRng);assert.equal(a.rpgState().actors.hero.coins,84);
+ a.rollback();core=C.next(p,C.start(p));assert.deepEqual(a.snapshot(),core);
+ step('leave');assert.equal(a.rpgState().time,60);assert.equal(a.rpgState().combat.winner,0);assert.equal(a.rpgState().actors.foe.stats.hp,0);assert.equal(a.rpgLog().length,3);
+ const saved=a.serialize(),battle=a.snapshot(),battleLog=a.rpgLog();const b=W.createRuntime(p);b.load(saved);assert.deepEqual(b.snapshot(),battle);assert.deepEqual(b.rpgLog(),battleLog);
+ step();step();assert.equal(a.rpgState().time,65);assert.equal(a.rpgState().combat,null);
+ a.rollback();a.rollback();assert.deepEqual(a.snapshot(),battle);assert.deepEqual(a.rpgLog(),battleLog);
+ const unchanged=a.serialize(),invalid=JSON.parse(saved);invalid.route[invalid.route.length-1]='hidden';assert.throws(()=>a.load(JSON.stringify(invalid)));assert.equal(a.serialize(),unchanged);assert.deepEqual(a.snapshot(),battle);
+ b.load(initial);assert.equal(b.rpgState().rng,startRng);
+ const copy=a.rpgState();copy.actors.hero.coins=0;assert.equal(a.rpgState().actors.hero.coins,84);
+ const changed=fixture();changed.rpg=R.empty();changed.rpgSeed=0;assert.throws(()=>W.compile(changed),/種子/);
+ const fail=rpgFixture();fail.events.find(e=>e.id==='choice_once').rpgActions.unshift({type:'consume',actor:'hero',item:'potion'},{type:'consume',actor:'hero',item:'potion'},{type:'consume',actor:'hero',item:'potion'});
+ const source=JSON.stringify(fail);assert(W.preflight(fail).errors.some(x=>x.includes('RPG 動作')));assert.throws(()=>W.compile(fail),/RPG 動作/);assert.equal(JSON.stringify(fail),source);
+ const bad=rpgFixture();bad.tables[0].rows[0].values.related='missing';assert.throws(()=>W.compile(bad));
+ const html=W.compile(p);assert(html.includes('id="rpg-panel"'));assert(html.includes('id="catalog-table"'));assert(!html.includes(unsafe));
+ console.log('OK authored RPG events: core equality, seeded results, once transactions, rollback and save replay; route failure refusal and typed static catalog.');
+}
+if(require.main===module){if(process.argv[2]==='--fixture')fs.writeFileSync(process.argv[3],W.compile(fixture()),'utf8');else if(process.argv[2]==='--media-fixture'){const {p,media}=mediaFixture();fs.writeFileSync(process.argv[3],W.compile(p,{media}),'utf8');}else if(process.argv[2]==='--rpg-fixture')fs.writeFileSync(process.argv[3],W.compile(rpgFixture()),'utf8');else runTests();}
+module.exports={fixture,mediaFixture,rpgFixture};

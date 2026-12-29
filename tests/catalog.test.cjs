@@ -10,3 +10,6 @@ invalid(x=>x.tables[0].columns.push(null));invalid(x=>x.tables[0].rows.push(null
 let candidate=C.clone(p);candidate.assets[0].status='draft';assert(C.validate(candidate).warnings.some(x=>x.includes('尚未核准')));
 assert.equal(K.safePath('media/a.png'),true);assert.equal(K.safePath('/media/a.png'),false);
 console.log('OK typed catalogs, row relations, approval, relative paths, missing references and refusal.');
+// Long catalog links must use indexed target identifiers even with 10k rows.
+const large=C.fresh();large.tables=[{id:'many',name:'Many',columns:[{id:'parent',name:'Parent',type:'row',table:'many',required:false}],rows:Array.from({length:10000},(_,i)=>({id:'row_'+i,values:i?{parent:'row_'+(i-1)}:{}}))}];
+assert.deepEqual(C.validate(large).errors,[]);large.tables[0].rows[9999].values.parent='missing';assert(C.validate(large).errors.some(e=>e.includes('row_9999')));

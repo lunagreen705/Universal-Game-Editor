@@ -12,7 +12,7 @@ const table=(id,name='新資料表')=>({id,name,columns:[],rows:[]});
 const col=(id,name='新欄位')=>({id,name,type:'string',required:false});
 function validate(p){
  const errors=[],warnings=[],err=x=>errors.push(x),warn=x=>warnings.push(x);
- const assets=new Map(),tables=new Map(),chars=new Set(p.characters.map(x=>x?.id));
+ const assets=new Map(),tables=new Map(),rowIdsByTable=new Map(),chars=new Set(p.characters.map(x=>x?.id));
  for(const a of p.assets){
   if(!isRecord(a)||!isId(a.id)||assets.has(a.id)) {err('素材 ID 無效或重複');continue;}
   assets.set(a.id,a);
@@ -30,7 +30,7 @@ function validate(p){
    if(!isRecord(c)||!isId(c.id)||ids.has(c.id)||typeof c.name!=='string'||!c.name.trim()||!TYPES.includes(c.type)||typeof c.required!=='boolean'||c.type==='row'&&!isId(c.table)){err('欄位規格無效：'+t.id);continue;}
    ids.add(c.id);
   }
-  const rows=new Set();
+  const rows=new Set();rowIdsByTable.set(t.id,rows);
   for(const r of t.rows){
    if(!isRecord(r)||!isId(r.id)||rows.has(r.id)||!isRecord(r.values)){err('資料列無效：'+t.id);continue;}
    rows.add(r.id);
@@ -53,7 +53,7 @@ function validate(p){
      case 'bool':good=typeof v==='boolean';break;
      case 'asset':good=assets.has(v);if(good&&assets.get(v).status!=='approved')warn('尚未核准的素材引用：'+where);break;
      case 'character':good=chars.has(v);break;
-     case 'row':good=typeof v==='string'&&Array.isArray(tables.get(c.table)?.rows)&&tables.get(c.table).rows.some(r=>r?.id===v);break;
+     case 'row':good=typeof v==='string'&&rowIdsByTable.get(c.table)?.has(v)===true;break;
     }
     if(!good)err('值類型或引用錯誤：'+where);
    }

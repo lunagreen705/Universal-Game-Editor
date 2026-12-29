@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Core and catalog regression
+        env:
+          UGE_REQUIRE_CPP: ${{ matrix.os == 'ubuntu-24.04' && '1' || '0' }}
         run: node --test
   browser:
     runs-on: ubuntu-24.04
@@ -48,3 +50,4 @@ jobs:
           "$RUNNER_TEMP/uge-test/bin/python" tests/direction_player_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/rpg_ui_browser.py
           "$RUNNER_TEMP/uge-test/bin/python" tests/package_zip.py
+          "$RUNNER_TEMP/uge-test/bin/python" tests/adapter_workbench_browser.py

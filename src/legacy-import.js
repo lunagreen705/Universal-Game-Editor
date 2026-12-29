@@ -1,5 +1,5 @@
 /* Read-only legacy DTO conversion. No source game code, assets, or dialogue bundled. */
-(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE);if(typeof module==='object')module.exports=api;else root.UGELegacy=api;})(globalThis,function(C){
+(function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection);if(typeof module==='object')module.exports=api;else root.UGELegacy=api;})(globalThis,function(C,D){
 'use strict';
 const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
@@ -8,8 +8,30 @@ const stableKey=(prefix,key)=>{let h=2166136261;for(let i=0;i<key.length;i++){h^
 const text=x=>typeof x==='string'&&x.trim()&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(x);
 const empty=x=>x===undefined||x===null||x===''||(Array.isArray(x)&&!x.length)||(record(x)&&!Object.keys(x).length);
 const maxBytes=20*1024*1024;
+// IWT's eight-column author catalog is external to the direction export; parse only
+// an explicitly supplied local copy, not fetched assets or inferred approvals.
+const iwtHeaders=['id','類別','審核','使用','路徑','規格','場景或事件','備註'];
+const iwtAssetKeys=['id','category','review','use','path','spec','context','note'];
+function iwtCatalog(input){
+ if(Array.isArray(input)){if(input.length>20000)throw Error('素材列超限');const raw=JSON.stringify(input);if(new TextEncoder().encode(raw).length>maxBytes)throw Error('素材清冊超過 20 MB');return JSON.parse(raw);}
+ if(typeof input!=='string'||new TextEncoder().encode(input).length>maxBytes)throw Error('素材清冊須為本機八欄 CSV 文字或等價列物件陣列');
+ const src=input.replace(/^\uFEFF/,''),rows=[];let row=[],cell='',quoted=false,afterQuote=false;
+ const add=()=>{row.push(cell);cell='';afterQuote=false;};const finish=()=>{add();if(row.length!==1||row[0]!=='')rows.push(row);row=[];};
+ for(let i=0;i<src.length;i++){const ch=src[i];if(quoted){if(ch==='"'){if(src[i+1]==='"'){cell+='"';i++;}else{quoted=false;afterQuote=true;}}else cell+=ch;continue;}
+  if(ch==='\n'||ch==='\r'){if(ch==='\r'&&src[i+1]==='\n')i++;finish();}
+  else if(ch===',')add();
+  else if(afterQuote)throw Error('CSV 引號結束後需分隔符');
+  else if(ch==='"'){if(cell)throw Error('CSV 引號位置無效');quoted=true;}
+  else cell+=ch;
+ }
+ if(quoted)throw Error('CSV 引號未結束');
+ if(row.length||cell||afterQuote)finish();
+ if(!rows.length||rows.shift().join('\0')!==iwtHeaders.join('\0'))throw Error('需要 IWT 素材清冊固定八欄標頭');
+ return rows.map(r=>{if(r.length!==8)throw Error('IWT 素材清冊列應有八欄');return Object.fromEntries(iwtAssetKeys.map((k,i)=>[k,r[i]]));});
+}
+
 function importData(input,options={}){
- const report={errors:[],warnings:[],unsupported:[],counts:{scenes:0,pages:0,choices:0,characters:0,variables:0},mappings:{scenes:[],pages:[],choices:[]}};
+ const report={errors:[],warnings:[],unsupported:[],counts:{scenes:0,pages:0,choices:0,characters:0,variables:0,assets:0,cues:0},mappings:{scenes:[],pages:[],choices:[],assets:[],cues:[],compositions:[]}};
  const fail=(path,why)=>report.errors.push({path,why});
  const block=(path,why)=>report.unsupported.push({path,why});
  const warn=(path,why)=>report.warnings.push({path,why});
@@ -46,7 +68,7 @@ function importData(input,options={}){
   if(direction){
    keys(direction,['kind','schema','script','compositions','cues'],'direction');
    if(direction.kind!=='iwt-direction'||direction.schema!==1)fail('direction','IWT 演出檔版本不支援');
-   for(const k of ['compositions','cues'])if(!empty(direction[k]))block('direction.'+k,'演出／素材語義未等價，不會刪除');
+   if(!Array.isArray(direction.compositions)||!Array.isArray(direction.cues))fail('direction','演出構圖／cue 清單無效');
    script=direction.script;
   }
   if(!record(script)||script.schema!==1) {fail('script','IWT 劇本 schema 1 不存在');return;}
@@ -105,6 +127,7 @@ function importData(input,options={}){
    project.scenes.push(scene);
   }
   project.characters=[...chars.values()];
+  if(direction)convertDirection(direction,scenes,pageMap);
   if(!script.stablePages)warn('script.stablePages','未啟用來源穩定頁 ID；以場次鍵與索引產生可重複 ID，重排會改變索引映射');
   if(logic){
    const flags=array(logic.flags,'logic.flags',40),vars=new Set();
@@ -144,6 +167,96 @@ function importData(input,options={}){
    }
    rules(logic.lineRules,pageMap,false);rules(logic.choiceRules,choiceMap,true);
   }
+ }
+ function convertDirection(direction,scenes,pageMap){
+  const compositions=array(direction.compositions,'direction.compositions',256),cues=array(direction.cues,'direction.cues',10000),compMap=new Map(),cueIds=new Set(),usedComp=new Set();
+  const cat=new Map(),sourcePaths=new Set(),media=new Map(),mappedPaths=new Set();
+  if(options.iwtAssetCatalog!==undefined){
+   let rows=[];try{rows=iwtCatalog(options.iwtAssetCatalog);}catch(e){fail('options.iwtAssetCatalog',e.message);}
+   if(rows.length>20000)fail('options.iwtAssetCatalog','素材列超限');
+   for(const [i,a] of rows.entries()){
+    const path='options.iwtAssetCatalog['+i+']';
+    if(!record(a)||Object.keys(a).some(k=>!iwtAssetKeys.includes(k))||iwtAssetKeys.some(k=>typeof a[k]!=='string')||!id(a.id)||cat.has(a.id)){fail(path,'素材列欄位、識別碼無效或重複');continue;}
+    if(!['待審','已完成','需修正','尚未製作'].includes(a.review)||!['引擎','網頁','參考','待接入'].includes(a.use)){fail(path,'素材審查或用途無效');continue;}
+    if(a.path&&(sourcePaths.has(a.path)||!a.path.split('/').every(x=>x&&x!=='.'&&x!=='..')||/[\\\x00-\x1f\x7f:#?%]/.test(a.path))||a.review==='尚未製作'&&a.path){fail(path,'來源素材路徑無效或重複');continue;}
+    if(a.path)sourcePaths.add(a.path);cat.set(a.id,a);
+   }
+  }
+  function approved(aid,kind,category,path,{background=false}={}){
+   const a=cat.get(aid);
+   if(!a){block(path,'缺少來源八欄素材清冊的指定列，請提供 options.iwtAssetCatalog；不猜測路徑或核准狀態');return null;}
+   if(a.review!=='已完成'||a.use!=='引擎'){block(path,'素材未具來源引擎核准（已完成且引擎），不可自動升格');return null;}
+   if(!category.includes(a.category)||!D.safeMediaPath(a.path,kind)){block(path,'來源素材類別或通用媒體路徑不相容');return null;}
+   if(background&&(!/\.jpe?g$/i.test(a.path)||!/^1280x720(?:\s|$)/i.test(a.spec))){block(path,'僅接受清冊規格 1280x720 且 JPEG 的不透明全幅背景；其他圖片縮放／透明語義不等價');return null;}
+   if(media.has(aid))return media.get(aid);
+   if(mappedPaths.has(a.path.toLowerCase())){fail(path,'來源素材轉換後路徑大小寫衝突');return null;}
+   const out={id:aid,name:aid,kind,path:a.path,status:'approved',notes:JSON.stringify({source:'iwt-assets',category:a.category,review:a.review,use:a.use,spec:a.spec,context:a.context,note:a.note})};
+   mappedPaths.add(a.path.toLowerCase());media.set(aid,aid);project.assets.push(out);report.mappings.assets.push({source:aid,target:aid,path:a.path,review:a.review,use:a.use});
+   return aid;
+  }
+  for(const [i,c] of compositions.entries()){
+   const where='direction.compositions['+i+']';if(!record(c)||!id(c.id)||compMap.has(c.id)){fail(where,'構圖識別碼無效或重複');continue;}
+   keys(c,['id','layout'],where);const l=c.layout;
+   if(!record(l)||l.schema!==1||typeof l.title!=='string'||typeof l.background!=='string'||typeof l.dialogueGuide!=='boolean'||!Array.isArray(l.slots)){fail(where+'.layout','來源構圖結構無效');continue;}
+   keys(l,['schema','title','background','dialogueGuide','slots'],where+'.layout');compMap.set(c.id,{source:c,path:where});
+   if(l.slots.length)block(where+'.layout.slots','IWT 立繪依透明像素腳底裁切、頭像、眨眼及演出座標；通用固定框尚無精確對等');
+   if(!l.background)block(where+'.layout.background','空背景的舞台底色不同，不能以空場替代');
+   report.mappings.compositions.push({source:c.id,title:l.title,dialogueGuide:l.dialogueGuide,targetCues:[]});
+  }
+  // On IWT the same currently looping clip is not restarted. UGE play restarts.
+  // Refuse ambiguous repetition: a play's scene must not lie on any structural cycle,
+  // and the same source clip may not be played twice on the same channel.
+  const adjacency=new Map(project.scenes.map(s=>[s.id,[...s.choices.map(c=>c.target),...(s.next?[s.next]:[])]])),loopMemo=new Map(),loopSources=new Set();
+  function repeats(scene){if(loopMemo.has(scene))return loopMemo.get(scene);const seen=new Set(),q=[...(adjacency.get(scene)||[])];for(let i=0;i<q.length;i++){const x=q[i];if(x===scene){loopMemo.set(scene,true);return true;}if(!seen.has(x)){seen.add(x);q.push(...(adjacency.get(x)||[]));}}loopMemo.set(scene,false);return false;}
+  const channels={music:'bgm',ambience:'ambience'},instant=n=>n===undefined||n===0,number=(x,min,max)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
+  for(const [i,c] of cues.entries()){
+   const where='direction.cues['+i+']';
+   if(!record(c)||!id(c.id)||cueIds.has(c.id)||typeof c.scene!=='string'||!Number.isInteger(c.line)||c.line<0||!Number.isInteger(c.at)||c.at<0||c.at>30000||typeof c.type!=='string'||!record(c.data)){fail(where,'演出 cue 結構、識別碼或時間無效');continue;}
+   cueIds.add(c.id);keys(c,['id','scene','line','anchor','at','type','data'],where);
+   const mapped=pageMap.get(c.scene+':'+c.line),a=c.anchor;
+   if(!mapped||!record(a)||a.speaker!==mapped.source.speaker||a.text!==mapped.source.text||(own(a,'pageId')&&a.pageId!==mapped.source.pageId)){fail(where+'.anchor','演出頁錨點文字、身份、穩定頁 ID 不符；需先在來源重新綁定');continue;}
+   keys(a,['speaker','text','pageId'],where+'.anchor');
+   // No delayed events: IWT fast-reader/restore timing is not equivalent to nominal UGE
+   // time and playback phase. Restrict to authored instantaneous persistent target state.
+   if(c.at!==0){block(where+'.at','僅支援 0 ms 持續狀態；延時／快轉／未觸發 cue 抑制語義不同');continue;}
+   const d=c.data;let out=null;
+   if(c.type==='camera'){
+    keys(d,['x','y','zoom','duration'],where+'.data');
+    if(!number(d.x,0,1280)||!number(d.y,0,720)||!number(d.zoom,1,3)||!Number.isInteger(d.duration)||d.duration<0||d.duration>30000){fail(where+'.data','IWT 鏡頭值無效');continue;}
+    if(d.duration!==0){block(where+'.data.duration','IWT 運鏡緩動曲線與通用線性不同');continue;}
+    out={id:c.id,at:0,type:'camera.set',x:d.x/1280,y:d.y/720,zoom:d.zoom,durationMs:0};
+   }else if(c.type==='composition'){
+    keys(d,['composition','opacity'],where+'.data');
+    const comp=compMap.get(d.composition);if(!comp||!number(d.opacity,0,1)){fail(where+'.data','構圖引用或透明度無效');continue;}
+    usedComp.add(d.composition);if(d.opacity!==1){block(where+'.data.opacity','不同舞台底色會改變半透明背景，尚無等價合成');continue;}
+    if(comp.source.layout.slots.length||!comp.source.layout.background)continue;
+    const asset=approved(comp.source.layout.background,'image',['背景','事件圖'],where+'.data.composition',{background:true});
+    if(asset){out={id:c.id,at:0,type:'sprite.set',slot:'iwt_background',asset,layer:0,x:0.5,y:0.5,scale:1,opacity:1,role:'background'};
+     report.mappings.compositions.find(x=>x.source===d.composition).targetCues.push(c.id);}
+   }else if(c.type==='audio'){
+    keys(d,['channel','action','asset','loop','volume','fadeIn','fadeOut','ramp'],where+'.data');
+    if(!['music','ambience','sfx','detail'].includes(d.channel)||!['play','stop','volume'].includes(d.action)||typeof d.asset!=='string'||typeof d.loop!=='boolean'||!number(d.volume,0,1)||['fadeIn','fadeOut','ramp'].some(k=>d[k]!==undefined&&(!Number.isInteger(d[k])||d[k]<0||d[k]>10000))){fail(where+'.data','IWT 聲道／動作／值無效');continue;}
+    if(!Object.hasOwn(channels,d.channel)){block(where+'.data.channel','一頁音效與細節聲道停止／抑制規則不同');continue;}
+    if(!['fadeIn','fadeOut','ramp'].every(k=>instant(d[k]))){block(where+'.data','淡入、淡出與漸變語義不相等');continue;}
+    const channel=channels[d.channel];
+    if(d.action==='play'){
+     if(!d.loop){block(where+'.data.loop','非循環音訊的一次播放與快轉抑制規則不同');continue;}
+     const key=d.channel+'/'+d.asset;
+     const sceneId=report.mappings.scenes.find(x=>x.source===c.scene)?.target;
+     if(loopSources.has(key)||repeats(sceneId)){block(where+'.data.asset','相同來源循環片段可能重新觸發，IWT 不重播而 UGE 會重置；請改為不重複的播放入口');continue;}
+     loopSources.add(key);
+     const asset=approved(d.asset,'audio',d.channel==='music'?['原創配樂']:['環境音'],where+'.data.asset');
+     if(asset)out={id:c.id,at:0,type:'audio.play',channel,asset,volume:d.volume,loop:true};
+    }else{
+     if(d.asset!==''||d.loop!==false){block(where+'.data','停止／音量 cue 帶非標準素材或循環值，需來源清理');continue;}
+     out=d.action==='stop'?{id:c.id,at:0,type:'audio.stop',channel}:{id:c.id,at:0,type:'audio.volume',channel,volume:d.volume,durationMs:0};
+    }
+   }else block(where+'.type','此演出類型的特效、動作、對話主場、遮罩或合成語義尚未移植');
+   if(out){mapped.output.cues.push(out);report.mappings.cues.push({source:c.id,target:out.id,scene:c.scene,line:c.line,type:out.type});}
+  }
+  for(const [cid,comp] of compMap)if(!usedComp.has(cid))block(comp.path,'未使用的構圖定義在通用頁演出模型無儲存位置；不可靜默省略');
+  if(report.mappings.cues.length)warn('direction','只轉換已證實相等的瞬時目標狀態；不保證引擎像素、音訊播放相位、淡化或快轉視覺一致');
+  if(project.assets.length)warn('options.iwtAssetCatalog','僅建立 cue 所引用的核准清冊列，其他素材仍在來源獨立清冊；未讀取、不複製檔案，請以本機根目錄做實檔核對');
  }
  function venus(root){
   if(root.schemaVersion!==1){fail('schemaVersion','僅支援移植快照 schemaVersion 1');return;}
@@ -206,7 +319,7 @@ function importData(input,options={}){
  else fail('$','不支援的來源格式或版本');
  if(project){
   report.counts.scenes=project.scenes.length;report.counts.pages=project.scenes.reduce((n,s)=>n+s.pages.length,0);
-  report.counts.choices=project.scenes.reduce((n,s)=>n+s.choices.length,0);report.counts.characters=project.characters.length;report.counts.variables=project.variables.length;
+  report.counts.choices=project.scenes.reduce((n,s)=>n+s.choices.length,0);report.counts.characters=project.characters.length;report.counts.variables=project.variables.length;report.counts.assets=project.assets.length;report.counts.cues=project.scenes.reduce((n,s)=>n+s.pages.reduce((k,p)=>k+p.cues.length,0),0);
   if(!report.errors.length&&!report.unsupported.length){
    const result=C.validate(project);for(const e of result.errors)fail('UGE',e);for(const w of result.warnings)warn('UGE',w);
   }

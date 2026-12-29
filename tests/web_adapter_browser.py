@@ -113,5 +113,57 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as p:
     assert not page.locator('#media-status').inner_text()
     assert not [u for u in requests if u.startswith(('http://','https://'))], requests
     assert not errors, errors
+    # Actual exported HTML now executes authored RPG events using the exact
+    # pure RPG factory; the status panel and codex are reader-facing.
+    rpg_story=folder/'rpg-story.html'
+    subprocess.run(['node',str(ROOT/'tests/web-adapter.test.cjs'),'--rpg-fixture',str(rpg_story)],check=True)
+    page.goto(rpg_story.as_uri())
+    assert page.locator('#rpg-panel').is_visible()
+    assert '00:00' in page.locator('#rpg-clock').inner_text()
+    actor=page.locator('#rpg-actor-details').inner_text()
+    assert '84' in actor and '25' in actor and '13（基礎 5）' in actor and '藥水 × 2' in actor and '城鎮' in actor
+    assert '擲骰' in page.locator('#rpg-log').inner_text()
+    assert page.locator('#rpg-log li').count()==4
+    page.locator('#catalog-panel summary').click()
+    assert page.locator('#catalog-table tbody tr').count()==25
+    assert '</script><script>' in page.locator('#catalog-table').inner_text()
+    assert '圖鑑圖' in page.locator('#catalog-table').inner_text()
+    assert '資料圖鑑 / row_0' in page.locator('#catalog-table').inner_text()
+    assert page.locator('#catalog-table img').count()==0
+    assert not page.evaluate('Boolean(window.UGE_ATTACKED)')
+    page.locator('#catalog-next').click()
+    assert page.locator('#catalog-table tbody tr').count()==2
+    assert '第 26 列' in page.locator('#catalog-table').inner_text()
+    page.locator('#catalog-prev').click()
+    assert page.locator('#catalog-table tbody tr').count()==25
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    page.locator('#choices').get_by_role('button',name='再一次',exact=True).click()
+    assert page.locator('#rpg-log li').count()==0
+    assert '84' in page.locator('#rpg-actor-details').inner_text()
+    page.locator('#rollback').click()
+    page.locator('#choices').get_by_role('button',name='離開',exact=False).click()
+    assert '01:00' in page.locator('#rpg-clock').inner_text()
+    assert '戰鬥結束｜獲勝隊伍' in page.locator('#rpg-combat').inner_text()
+    assert '森林' in page.locator('#rpg-actor-details').inner_text()
+    assert '傷害' in page.locator('#rpg-log').inner_text()
+    page.locator('#rpg-actor-select').select_option('foe')
+    assert page.locator('#rpg-actor-details').get_by_text('0',exact=True).count()>0
+    with page.expect_download() as download:
+        page.locator('#save-file').click()
+    rpg_save=folder/'rpg-save.json';download.value.save_as(rpg_save)
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    page.locator('#choices').get_by_role('button',name='繼續',exact=True).click()
+    assert '01:05' in page.locator('#rpg-clock').inner_text()
+    assert '未進行戰鬥' in page.locator('#rpg-combat').inner_text()
+    page.locator('#rollback').click()
+    assert '01:00' in page.locator('#rpg-clock').inner_text()
+    page.reload()
+    page.locator('#file').set_input_files(str(rpg_save))
+    page.wait_for_function("() => document.getElementById('status').textContent === '已載入存檔。'")
+    assert '01:00' in page.locator('#rpg-clock').inner_text()
+    assert '獲勝隊伍' in page.locator('#rpg-combat').inner_text()
+    assert '傷害' in page.locator('#rpg-log').inner_text()
+    assert not [u for u in requests if u.startswith(('http://','https://'))], requests
+    assert not errors, errors
     browser.close()
-print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, XSS and external network checks.')
+print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, RPG authored actions and replay, read-only typed catalog pagination, XSS and external network checks.')

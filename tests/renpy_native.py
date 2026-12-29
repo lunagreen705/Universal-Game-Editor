@@ -55,10 +55,49 @@ testcase uge_route:
     assert screen "say" timeout 4.0
     assert eval (uge_state["n"] == 47 and uge_fired == ["evt_choice", "evt_scene"])
 ''',encoding='utf8')
-        env=dict(os.environ,RENPY_PATH_TO_SAVES=str(root/'saves'),SDL_AUDIO_DRIVER='dummy')
+        env=dict(os.environ,RENPY_PATH_TO_SAVES=str(root/'saves'),SDL_AUDIO_DRIVER='dummy',SDL_AUDIODRIVER='dummy')
         if os.name!='nt' and not(env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')):env.setdefault('SDL_VIDEO_DRIVER','offscreen')
         subprocess.run([str(exe),str(project),'lint','--error-code'],check=True,timeout=120,env=env,cwd=root)
         subprocess.run([str(exe),str(project),'test','uge_route','--nopersist','--report-detailed'],check=True,timeout=120,env=env,cwd=root)
         assert '[rpytest] Status: PASSED' in (project/'log.txt').read_text(encoding='utf8',errors='replace'),'native test did not pass'
-    print('OK native RenPy lint, event choices, rollback and save/load.')
+        # The actual isolated AV export includes its own UI, not the test-only shell.
+        av=root/'AVFixture'
+        subprocess.run(['node',str(ROOT/'tests/renpy.test.cjs'),'--av-fixture',str(av)],check=True)
+        (av/'game'/'qa.rpy').write_text('''
+testcase uge_direction:
+    assert screen "say" timeout 4.0
+    assert screen "uge_direction_stage" timeout 4.0
+    assert id "uge_slot_hero" timeout 4.0
+    assert id "uge_slot_back" timeout 4.0
+    assert eval (uge_state["n"] == 6 and uge_fired == ["evt_scene"])
+    assert eval ([s["slot"] for s in uge_direction_state["sprites"]] == ["back", "hero"] and uge_direction_state["camera"]["zoom"] == 1.25 and uge_direction_state["transition"] is None)
+    assert eval (renpy.image_size("uge_media/actor.png") == (2, 2) and renpy.loadable("uge_media/quiet.wav"))
+    assert eval (uge_direction_state["audio"]["bgm"] == {"asset": "quiet", "volume": 0.6, "loop": True})
+    assert eval (renpy.music.get_playing("uge_bgm") == "uge_media/quiet.wav") timeout 4.0
+    click "Next"
+    assert screen "choice" timeout 4.0
+    click "Continue"
+    assert screen "say" timeout 4.0
+    assert id "uge_slot_back" timeout 4.0
+    assert eval (renpy.get_displayable("uge_direction_stage", "uge_slot_hero") is None)
+    assert eval (uge_state["n"] == 47 and uge_fired == ["evt_choice", "evt_scene"])
+    assert eval ([s["slot"] for s in uge_direction_state["sprites"]] == ["back"] and uge_direction_state["camera"]["zoom"] == 1 and uge_direction_state["audio"]["bgm"] == {"asset": None, "volume": 0.3, "loop": False})
+    assert eval (renpy.music.get_playing("uge_bgm") is None) timeout 4.0
+    click "Save"
+    assert eval FileLoadable(1) timeout 4.0
+    keysym "rollback"
+    assert screen "choice" timeout 4.0
+    assert id "uge_slot_hero" timeout 4.0
+    assert eval (uge_state["n"] == 6 and uge_fired == ["evt_scene"] and uge_direction_state["audio"]["bgm"]["asset"] == "quiet" and uge_direction_state["camera"]["zoom"] == 1.25)
+    click "Continue"
+    assert screen "say" timeout 4.0
+    click "Load"
+    assert screen "say" timeout 4.0
+    assert eval (uge_state["n"] == 47 and uge_fired == ["evt_choice", "evt_scene"] and uge_direction_state["audio"]["bgm"]["asset"] is None and uge_direction_state["camera"]["zoom"] == 1)
+    assert eval (renpy.get_displayable("uge_direction_stage", "uge_slot_hero") is None)
+''',encoding='utf8')
+        subprocess.run([str(exe),str(av),'lint','--error-code'],check=True,timeout=120,env=env,cwd=root)
+        subprocess.run([str(exe),str(av),'test','uge_direction','--nopersist','--report-detailed'],check=True,timeout=120,env=env,cwd=root)
+        assert '[rpytest] Status: PASSED' in (av/'log.txt').read_text(encoding='utf8',errors='replace'),'native audiovisual test did not pass'
+    print('OK native RenPy lint, narrative and isolated immediate audiovisual project, choices, stage/audio state, rollback and save/load.')
 if __name__=='__main__':main()

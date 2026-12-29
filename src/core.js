@@ -13,7 +13,7 @@ const seenPages=new Set(),seenChoices=new Set();for(const s of scenes.values()){
 const catalog=Catalog.validate(p);errors.push(...catalog.errors);warnings.push(...catalog.warnings);errors.push(...Events.validate(p,{validId,scenes,pages:seenPages,choices:seenChoices,rules}));const rpg=RPG.validate(p);errors.push(...rpg.errors);warnings.push(...rpg.warnings);if(Object.hasOwn(p,'rpgSeed')&&(!p.rpg||!Number.isSafeInteger(p.rpgSeed)||p.rpgSeed<1||p.rpgSeed>0xffffffff))err('RPG 種子無效或 RPG 尚未啟用');const direction=Direction.validate(p);errors.push(...direction.errors);warnings.push(...direction.warnings);return {errors,warnings};}
 function validValue(v,x){return v.type==='bool'?typeof x==='boolean':v.type==='int'?Number.isInteger(v.min)&&Number.isInteger(v.max)&&v.min>=-999&&v.max<=999&&v.min<=v.max&&Number.isInteger(x)&&x>=v.min&&x<=v.max:v.type==='enum'?Array.isArray(v.options)&&v.options.length>0&&v.options.length<=40&&v.options.every(o=>typeof o==='string')&&new Set(v.options).size===v.options.length&&v.options.includes(x):false;}
 const initial=p=>Object.fromEntries(p.variables.map(v=>[v.id,v.initial]));
-function apply(p,state,list){const result={...state};for(const r of list){const v=p.variables.find(v=>v.id===r.variable);result[r.variable]=r.op==='set'?r.value:Math.min(v.max,Math.max(v.min,result[r.variable]+r.value));}return result;}
+function apply(p,state,list,varMap){if(varMap&&!list.length)return state;const result={...state};for(const r of list){const v=varMap?varMap.get(r.variable):p.variables.find(v=>v.id===r.variable);result[r.variable]=r.op==='set'?r.value:Math.min(v.max,Math.max(v.min,result[r.variable]+r.value));}return result;}
 function allowed(state,when){return when.every(c=>{const a=state[c.variable],b=c.value;return ({eq:()=>a===b,ne:()=>a!==b,lt:()=>a<b,lte:()=>a<=b,gt:()=>a>b,gte:()=>a>=b}[c.op]||(()=>false))();});}
 const rpgInitial=p=>p.rpg?RPG.initial(p,p.rpgSeed??1):undefined;
 function checkedRpg(p,pos){
@@ -25,22 +25,22 @@ function checkedRpg(p,pos){
  const v=RPG.validateState(p,pos.rpg);if(v.errors.length)throw Error('RPG 試讀快照無效：'+v.errors.join('；'));
  return pos.rpg;
 }
-function trigger(p,eventIndex,kind,target,state,firedEvents,rpg){
- return Events.fire(eventIndex,kind,target,state,firedEvents,(s,effects)=>apply(p,s,effects),allowed,rpg,(s,action)=>RPG.apply(p,s,action).state);
+function trigger(p,eventIndex,kind,target,state,firedEvents,rpg,indexed){
+ return Events.fire(eventIndex,kind,target,state,firedEvents,(s,effects)=>apply(p,s,effects,indexed?.variables),allowed,rpg,(s,action)=>RPG.apply(p,s,action).state);
 }
-function enter(p,sceneId,pageIndex,state,firedEvents,eventIndex,newScene=false,rpg=undefined){
- const s=lookup(p,sceneId),pg=s.pages[pageIndex];
- if(newScene){({state,firedEvents,rpg}=trigger(p,eventIndex,'scene_enter',sceneId,state,firedEvents,rpg));}
+function enter(p,sceneId,pageIndex,state,firedEvents,eventIndex,newScene=false,rpg=undefined,indexed){
+ const s=indexed?indexed.scenes.get(sceneId):lookup(p,sceneId),pg=s.pages[pageIndex];
+ if(newScene){({state,firedEvents,rpg}=trigger(p,eventIndex,'scene_enter',sceneId,state,firedEvents,rpg,indexed));}
  if(pg){
-  state=apply(p,state,pg.effects);
-  ({state,firedEvents,rpg}=trigger(p,eventIndex,'page_enter',pg.id,state,firedEvents,rpg));
+  state=apply(p,state,pg.effects,indexed?.variables);
+  ({state,firedEvents,rpg}=trigger(p,eventIndex,'page_enter',pg.id,state,firedEvents,rpg,indexed));
  }
  return {scene:sceneId,index:pageIndex,state,firedEvents,ended:false,...(rpg!==undefined?{rpg}:{})};
 }
 function start(p){const v=validate(p);if(v.errors.length)throw Error(v.errors.join('；'));return enter(p,p.entry,0,initial(p),[],Events.index(p),true,rpgInitial(p));}
-function takeChoice(p,c,state,firedEvents,eventIndex,rpg){
- state=apply(p,state,c.effects);
- return trigger(p,eventIndex,'choice',c.id,state,firedEvents,rpg);
+function takeChoice(p,c,state,firedEvents,eventIndex,rpg,indexed){
+ state=apply(p,state,c.effects,indexed?.variables);
+ return trigger(p,eventIndex,'choice',c.id,state,firedEvents,rpg,indexed);
 }
 function next(p,pos,choiceId){
  if(pos.ended)return pos;
@@ -66,7 +66,7 @@ function canonical(x){
 }
 function scan(p,cap=10000){
  const v=validate(p);if(v.errors.length)return {...v,visited:0};
- const events=Events.index(p),q=[{scene:p.entry,state:initial(p),firedEvents:[],rpg:rpgInitial(p)}],seen=new Set(),reached=new Set(),dead=[],end=new Set(),failures=[];
+ const events=Events.index(p),indexed={scenes:new Map(p.scenes.map(s=>[s.id,s])),variables:new Map(p.variables.map(v=>[v.id,v])),pages:new Map(p.scenes.map(s=>[s.id,s.pages.map((pg,i)=>({pg,i})).filter(({pg,i})=>i>0&&(pg.effects.length||events.has('page_enter:'+pg.id))).map(({i})=>i)]))},q=[{scene:p.entry,state:initial(p),firedEvents:[],rpg:rpgInitial(p)}],seen=new Set(),reached=new Set(),dead=[],end=new Set(),failures=[];
  const key=item=>JSON.stringify([item.scene,p.variables.map(v=>item.state[v.id]),item.firedEvents,item.rpg===undefined?null:canonical(item.rpg)]);
  const queued=new Set([key(q[0])]);let truncated=false;
  function enqueue(item){const k=key(item);if(queued.has(k))return;if(queued.size>=cap){truncated=true;return;}queued.add(k);q.push(item);}
@@ -75,17 +75,17 @@ function scan(p,cap=10000){
   failures.push({scene,eventId:error.eventId,actionIndex:error.actionIndex,trigger:error.trigger,detail:error.detail});
  }
  for(let i=0;i<q.length;i++){
-  const item=q[i];seen.add(key(item));reached.add(item.scene);const s=lookup(p,item.scene);
+  const item=q[i];seen.add(key(item));reached.add(item.scene);const s=indexed.scenes.get(item.scene);
   let pos;
   try{
-   pos=enter(p,s.id,0,item.state,item.firedEvents,events,true,item.rpg);
-   for(let index=1;index<s.pages.length;index++)pos=enter(p,s.id,index,pos.state,pos.firedEvents,events,false,pos.rpg);
+   pos=enter(p,s.id,0,item.state,item.firedEvents,events,true,item.rpg,indexed);
+   for(const index of indexed.pages.get(s.id))pos=enter(p,s.id,index,pos.state,pos.firedEvents,events,false,pos.rpg,indexed);
   }catch(error){recordFailure(error,s.id);continue;}
   if(s.choices.length){
-   const opts=available(p,pos);
+   const opts=s.choices.filter(c=>allowed(pos.state,c.when));
    if(!opts.length)dead.push(s.id);
    for(const c of opts){
-    try{enqueue({scene:c.target,...takeChoice(p,c,pos.state,pos.firedEvents,events,pos.rpg)});}
+    try{enqueue({scene:c.target,...takeChoice(p,c,pos.state,pos.firedEvents,events,pos.rpg,indexed)});}
     catch(error){recordFailure(error,s.id);}
    }
   }else if(s.next)enqueue({scene:s.next,state:pos.state,firedEvents:pos.firedEvents,rpg:pos.rpg});
