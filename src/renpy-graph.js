@@ -242,7 +242,11 @@ screen uge_graph_reader():
                             text "Route history limit reached. Back or restart."
                         for index, edge in enumerate(view["edges"]):
                             if display["type"] == "choice":
-                                textbutton uge_graph_literal(edge["label"]) text_substitute False action Return(("edge", edge["action"])) sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY) id ("graph_edge_" + str(index))
+                                button:
+                                    action Return(("edge", edge["action"]))
+                                    sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY)
+                                    id ("graph_edge_" + str(index))
+                                    text uge_graph_literal(edge["label"]) substitute False
                             else:
                                 textbutton "Next" action Return(("edge", edge["action"])) sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY) id ("graph_edge_" + str(index))
             elif tab == "state" or tab == "interaction":
@@ -270,7 +274,10 @@ screen uge_graph_reader():
                         vbox:
                             spacing 8
                             for index, table in enumerate(uge_graph_tables()):
-                                textbutton uge_graph_literal(table["name"] + " (" + table["id"] + ")") text_substitute False action [SetScreenVariable("table_key", table["id"]), SetScreenVariable("row_page", 0), SetScreenVariable("panel_page", 0)] id ("graph_table_" + str(index))
+                                button:
+                                    action [SetScreenVariable("table_key", table["id"]), SetScreenVariable("row_page", 0), SetScreenVariable("panel_page", 0)]
+                                    id ("graph_table_" + str(index))
+                                    text uge_graph_literal(table["name"] + " (" + table["id"] + ")") substitute False
                 else:
                     $ panel = uge_graph_table_text_slice(table_key, row_page, panel_page)
                     hbox:
