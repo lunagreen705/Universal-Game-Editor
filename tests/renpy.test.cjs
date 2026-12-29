@@ -46,10 +46,11 @@ assert.throws(()=>R.buildProject(av,{media:[{...media[0],mime:'text/html'},media
 assert.throws(()=>R.buildProject(av,{media:[{...media[0],bytes:new Uint8Array(9*1024*1024)},media[1]]}),/大小/);
 const invalid=(edit,re)=>{const q=C.clone(av);edit(q);assert.throws(()=>R.buildProject(q,{media}),re);};
 invalid(q=>q.assets[0].status='draft',/核准/);invalid(q=>q.assets[0].path='orig/actor.avif',/格式尚不支援/);
-invalid(q=>q.scenes[0].pages[0].cues[0].at=50,/延時/);
-invalid(q=>q.scenes[0].pages[0].cues[0].durationMs=150,/內插/);
-invalid(q=>q.scenes[0].pages[0].cues[4]={...q.scenes[0].pages[0].cues[4],style:'fade',durationMs:300},/動畫轉場/);
-invalid(q=>q.scenes[0].pages[0].direction={durationMs:1000},/明定頁時長/);
+invalid(q=>q.scenes[0].pages[0].cues[0].at=51,/50ms/);
+invalid(q=>q.scenes[0].pages[0].cues[0].durationMs=151,/50ms/);
+invalid(q=>q.scenes[0].pages[0].cues[3].at=50,/延時音軌/);
+invalid(q=>q.scenes[0].pages[0].direction={durationMs:1001},/50ms/);
+invalid(q=>q.scenes[1].pages[0].cues[2].durationMs=50,/音量內插/);
 const changed=R.buildProject(av,{media:[media[0],{...media[1],bytes:Buffer.concat([media[1].bytes,Buffer.from([1])])}]});
 assert.notEqual(changed['game/uge_shell.rpy'],projectFiles['game/uge_shell.rpy'],'save directory isolates changed media revision');
 const textProject=R.buildProject(p);assert.equal(textProject['game/uge_direction.rpy'],undefined);assert.equal(textProject['game/generated.rpy'],r);
@@ -57,4 +58,49 @@ if(process.argv.includes('--av-fixture')){
  const dest=path.resolve(process.argv[process.argv.indexOf('--av-fixture')+1]);
  for(const [name,value] of Object.entries(projectFiles)){const f=path.join(dest,name);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,typeof value==='string'?value:Buffer.from(value));}
 }
-console.log('OK RenPy isolated project, static approved scene/audio/cut adapter, real generated PNG and PCM WAV, strict timed-cue and media refusal.');
+console.log('OK RenPy isolated project, static approved scene/audio/cut adapter, real generated PNG and PCM WAV, strict unsupported timing and media refusal.');
+
+// Timed *visual* subset at 50ms granularity. Use real generated native implementation
+// in renpy_native.py parity harness and obtain exact expected state from UGE portable runtime.
+const timed=C.clone(av),timedFirst=timed.scenes[0].pages[0],timedLast=timed.scenes[1].pages[0];
+timedFirst.direction={durationMs:3000};
+timedFirst.cues=[
+ {id:'timed_move',type:'sprite.set',at:500,slot:'hero',asset:'actor',layer:10,x:0.8,y:1,scale:1.25,opacity:0.5,role:'body',durationMs:1000},
+ {id:'timed_actor',type:'sprite.set',at:0,slot:'hero',asset:'actor',layer:10,x:0.2,y:1,scale:1,opacity:1,role:'body'},
+ {id:'timed_back',type:'sprite.set',at:0,slot:'back',asset:'actor',layer:0,x:0.5,y:0.5,scale:1,opacity:1,role:'background'},
+ {id:'timed_camera',type:'camera.set',at:0,x:0.75,y:0.5,zoom:2,durationMs:1000},
+ {id:'timed_fade',type:'transition',at:0,style:'fade',color:'#121212',durationMs:1000},
+ {id:'timed_play',type:'audio.play',at:0,channel:'bgm',asset:'quiet',loop:true,volume:0.6},
+ {id:'timed_cam_interruption',type:'camera.set',at:750,x:0.5,y:0.5,zoom:1.5,durationMs:250},
+ {id:'timed_flash',type:'transition',at:1000,style:'flash',color:'#ffffff',durationMs:500},
+ {id:'timed_cut',type:'transition',at:1250,style:'cut',color:'#000000',durationMs:0},
+ {id:'timed_remove',type:'sprite.remove',at:1600,slot:'hero'},
+ {id:'timed_add_again',type:'sprite.set',at:1800,slot:'hero',asset:'actor',layer:12,x:0.6,y:1,scale:1,opacity:1,role:'body'},
+ {id:'timed_same_time',type:'sprite.set',at:1800,slot:'hero',asset:'actor',layer:13,x:0.7,y:1,scale:1,opacity:1,role:'body',durationMs:0},
+];
+assert.equal(R.DIRECTION_TICK_MS,50);
+assert.deepEqual(R.preflight(timed,{media}).errors,[]);
+const timedFiles=R.buildProject(timed,{media});
+assert(timedFiles['game/generated.rpy'].includes('uge_prepare_timeline(uge_direction_state, [{'));
+assert(timedFiles['game/generated.rpy'].includes('$ renpy.retain_after_load()'));
+assert(timedFiles['game/generated.rpy'].includes('$ uge_finish_direction()'));
+assert(timedFiles['game/uge_direction.rpy'].includes('timer 0.05 repeat True modal True action Function(uge_tick_direction)'));
+assert(timedFiles['game/uge_direction.rpy'].includes('id "uge_direction_veil"'));
+const checkRuntime=D.portableRuntime();
+const tl1=checkRuntime.compile(timedFirst),tl2=checkRuntime.compile(timedLast,tl1.end);
+assert.equal(checkRuntime.sample(tl1,500).transition.opacity,1);
+assert.equal(checkRuntime.sample(tl1,750).sprites[1].x,0.35000000000000003);
+assert.equal(checkRuntime.sample(tl1,1250).transition,null);
+assert.deepEqual(checkRuntime.sample(tl1,1700).sprites.map(s=>s.slot),['back']);
+assert.equal(tl1.end.sprites.find(s=>s.slot==='hero').x,0.7);
+const nativeStage=stage=>({sprites:stage.sprites,camera:stage.camera,transition:stage.transition,audio:Object.fromEntries(Object.entries(stage.audio).map(([ch,{asset,volume,loop}])=>[ch,{asset,volume,loop}]))});
+const parityCases=[tl1,tl2].map((tl,i)=>({
+ prior:nativeStage(tl.initial),cues:i===0?timedFirst.cues:timedLast.cues,durationMs:tl.durationMs,
+ frames:[0,25,50,250,499,500,550,749,750,875,999,1000,1050,1249,1250,1499,1500,1599,1600,1700,1799,1800,2000,2750,3000,3500].map(ms=>({ms,state:nativeStage(checkRuntime.sample(tl,ms))}))
+}));
+if(process.argv.includes('--timed-fixture')){
+ const dest=path.resolve(process.argv[process.argv.indexOf('--timed-fixture')+1]);
+ for(const [name,value] of Object.entries(timedFiles)){const f=path.join(dest,name);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,typeof value==='string'?value:Buffer.from(value));}
+ fs.writeFileSync(path.join(dest,'parity.json'),JSON.stringify(parityCases),'utf8');
+}
+console.log('OK timed visual RenPy contract, transition and carry expectations, emitted pure sampler fixture and explicitly refused off-grid/timed audio.');
