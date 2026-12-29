@@ -9,9 +9,9 @@ function preflight(p){
  try{const v=C.validate(p);errors.push(...v.errors);warnings.push(...v.warnings);}catch(e){errors.push('專案資料無法驗證');}
  if(errors.length)return {errors,warnings};
  const keys=(o,allowed,where)=>{if(!plain(o)){errors.push('資料錯誤：'+where);return;}for(const k of Object.keys(o))if(!allowed.includes(k))errors.push('Godot 輸出不支援欄位：'+where+'.'+k);};
- keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events'],'專案');
+ keys(p,['format','schemaVersion','id','title','entry','characters','variables','assets','tables','scenes','events','rpg','rpgSeed'],'專案');
  if(p.assets.length)errors.push('Godot 目前不支援素材清冊或實檔');
- if(p.tables.length)errors.push('Godot 目前不支援資料表');
+ for(const t of p.tables){keys(t,['id','name','columns','rows'],'資料表 '+t.id);for(const c of t.columns)keys(c,['id','name','type','required',...(c.type==='row'?['table']:[])],'資料欄 '+t.id+'/'+c.id);for(const r of t.rows)keys(r,['id','values'],'資料列 '+t.id+'/'+r.id);}
  const rules=(arr,where)=>arr.forEach(r=>keys(r,['variable','op','value'],where));
  for(const c of p.characters)keys(c,['id','name'],'角色 '+c.id);
  for(const v of p.variables)keys(v,['id','name','type','initial',...(v.type==='int'?['min','max']:v.type==='enum'?['options']:[])],'變數 '+v.id);
@@ -20,9 +20,11 @@ function preflight(p){
   for(const pg of s.pages){keys(pg,['id','speaker','text','effects','cues'],'台詞頁 '+pg.id);if(pg.cues.length)errors.push('Godot 目前不支援演出 cue：'+pg.id);rules(pg.effects,'台詞效果 '+pg.id);}
   for(const c of s.choices){keys(c,['id','label','target','when','effects'],'選項 '+c.id);rules(c.when,'選項條件 '+c.id);rules(c.effects,'選項效果 '+c.id);}
  }
- for(const e of p.events||[]){keys(e,['id','name','trigger','once','when','effects'],'事件 '+e.id);keys(e.trigger,['kind','target'],'事件觸發 '+e.id);rules(e.when,'事件條件 '+e.id);rules(e.effects,'事件效果 '+e.id);}
+ for(const e of p.events||[]){keys(e,['id','name','trigger','once','when','effects','rpgActions'],'事件 '+e.id);keys(e.trigger,['kind','target'],'事件觸發 '+e.id);rules(e.when,'事件條件 '+e.id);rules(e.effects,'事件效果 '+e.id);}
  if(errors.length)return {errors,warnings};
  const s=C.scan(p);
+ errors.push(...s.errors);
+ if(s.eventFailures?.length&&!s.errors.length)errors.push('Godot 路線含失敗的 RPG 事件交易：'+s.eventFailures.map(f=>f.eventId).join(', '));
  if(s.truncated)errors.push('路線掃描超限，不能保證完整 Godot 狀態圖');
  if(s.dead?.length)errors.push('存在無可用選項的場次：'+s.dead.join(', '));
  if(s.unreachable?.length)warnings.push('未抵達的場次：'+s.unreachable.join(', '));
@@ -43,7 +45,7 @@ function buildGraph(p){
  const v=preflight(p);if(v.errors.length)throw Error(v.errors.join('\n'));
  const ids=new Map(),queue=[],nodes={};const scenes=new Map(p.scenes.map(s=>[s.id,s])),chars=new Map(p.characters.map(c=>[c.id,c.name]));
  // All future behavior depends only on this full core position, including once-event set.
- const key=pos=>JSON.stringify([pos.scene,pos.index,p.variables.map(v=>pos.state[v.id]),pos.firedEvents||[],pos.ended]);
+ const key=pos=>JSON.stringify([pos.scene,pos.index,p.variables.map(v=>pos.state[v.id]),pos.firedEvents||[],pos.ended,...(pos.rpg!==undefined?[canonical(pos.rpg)]:[])]);
  function add(pos){
   const k=key(pos);if(ids.has(k))return ids.get(k);
   if(ids.size>=MAX_NODES)throw Error('Godot 狀態圖超過 '+MAX_NODES+' 個節點，拒絕不完整匯出');
@@ -61,7 +63,7 @@ function buildGraph(p){
   else{display={type:'continue',speaker:'',text:'',sceneTitle:s.title};edges=[{action:'',label:s.next?'繼續':'結束',target:add(C.next(p,pos))}];}
   nodes[nid]={position:C.clone(pos),display,edges};
  }
- const graph={schema:1,format:'uge-godot-graph',projectId:p.id,title:p.title,revision:fingerprint(p),entry,nodes};
+ const graph={schema:1,format:'uge-godot-graph',projectId:p.id,title:p.title,revision:fingerprint(p),entry,nodes,...(p.tables.length?{tables:C.clone(p.tables)}:{})};
  if(new TextEncoder().encode(JSON.stringify(graph)).length>MAX_GRAPH_BYTES)throw Error('Godot 狀態圖超過 24 MB，拒絕不完整匯出');
  return graph;
 }
@@ -102,10 +104,19 @@ const MAX_HISTORY = 10000
 const MAX_SAVE_BYTES = 1048576
 var graph: Dictionary
 var route: Array[String] = []
+var table_index: Dictionary = {}
 var error: String = ""
 
 func _init(data: Dictionary) -> void:
 	graph = data.duplicate(true)
+	for t in graph.get("tables", []):
+		# Godot JSON parses numbers as floats; restore authored int column types.
+		for c in t["columns"]:
+			if c["type"] == "int":
+				for row in t["rows"]:
+					if row["values"].get(c["id"]) != null:
+						row["values"][c["id"]] = int(row["values"][c["id"]])
+		table_index[t["id"]] = t
 	restart()
 
 func restart() -> void:
@@ -114,6 +125,29 @@ func restart() -> void:
 
 func current() -> Dictionary:
 	return graph["nodes"][route.back()].duplicate(true)
+
+# Defensive copies for read-only authored data. Row references stay stable IDs.
+func get_tables() -> Array:
+	return graph.get("tables", []).duplicate(true)
+
+func table_summaries() -> Array:
+	var summary: Array = []
+	for t in graph.get("tables", []):
+		summary.append({"id": t["id"], "name": t["name"], "rows": t["rows"].size(), "columns": t["columns"].duplicate(true)})
+	return summary
+
+func get_table(table_id: String) -> Variant:
+	if not table_index.has(table_id):
+		return null
+	return table_index[table_id].duplicate(true)
+
+func get_row(table_id: String, row_id: String) -> Variant:
+	if not table_index.has(table_id):
+		return null
+	for row in table_index[table_id]["rows"]:
+		if row["id"] == row_id:
+			return row.duplicate(true)
+	return null
 
 func advance(action: String = "") -> bool:
 	if route.size() >= MAX_HISTORY:
@@ -187,6 +221,10 @@ var story_label: Label
 var actions: VBoxContainer
 var status: Label
 var state_label: Label
+var data_label: Label
+var data_panel: VBoxContainer
+var table_picker: OptionButton
+var row_id: LineEdit
 var undo_button: Button
 var save_path: String
 
@@ -229,6 +267,26 @@ func _ready() -> void:
 	state_label = Label.new()
 	state_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(state_label)
+	var summaries: Array = player.table_summaries()
+	if not summaries.is_empty():
+		add_button(body, "資料圖鑑（唯讀）", toggle_tables)
+		data_panel = VBoxContainer.new()
+		body.add_child(data_panel)
+		table_picker = OptionButton.new()
+		for t in summaries:
+			table_picker.add_item(t["name"] + " (" + t["id"] + ")")
+			table_picker.set_item_metadata(table_picker.item_count - 1, t["id"])
+		data_panel.add_child(table_picker)
+		row_id = LineEdit.new()
+		row_id.placeholder_text = "輸入資料列 ID"
+		data_panel.add_child(row_id)
+		add_button(data_panel, "查詢資料列", query_row)
+		data_label = Label.new()
+		data_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		data_panel.add_child(data_label)
+		table_picker.item_selected.connect(show_table)
+		show_table(0)
+		data_panel.hide()
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(status)
@@ -258,8 +316,26 @@ func render() -> void:
 	for edge in d["edges"]:
 		add_button(actions, str(edge["label"]), choose.bind(str(edge["action"])))
 	undo_button.disabled = player.route.size() <= 1
-	state_label.text = "狀態：" + JSON.stringify(d["position"]["state"]) + "\n已觸發：" + JSON.stringify(d["position"]["firedEvents"])
+	state_label.text = "狀態：" + JSON.stringify(d["position"]["state"]) + "\\n已觸發：" + JSON.stringify(d["position"]["firedEvents"])
+	if d["position"].has("rpg"):
+		state_label.text += "\nRPG：" + JSON.stringify(d["position"]["rpg"])
 	status.text = player.error
+
+func show_table(index: int) -> void:
+	var id: String = table_picker.get_item_metadata(index)
+	for info in player.table_summaries():
+		if info["id"] == id:
+			data_label.text = JSON.stringify(info, "  ")
+			return
+
+func query_row() -> void:
+	var id: String = table_picker.get_item_metadata(table_picker.selected)
+	var row: Variant = player.get_row(id, row_id.text)
+	data_label.text = "找不到資料列" if row == null else JSON.stringify(row, "  ")
+
+func toggle_tables() -> void:
+	if data_panel != null:
+		data_panel.visible = not data_panel.visible
 
 func choose(action: String) -> void:
 	player.advance(action)
@@ -304,7 +380,7 @@ func load_game() -> void:
 `;
 function compile(p){
  const graph=buildGraph(p);
- return {'project.godot':PROJECT,'main.tscn':SCENE,'main.gd':MAIN,'runtime.gd':RUNTIME,'story.json':JSON.stringify(graph),'README.txt':'Universal Game Editor Godot 4 narrative subset. Open project.godot in Godot 4. No assets, RPG, audio/visual cues or data tables are exported. Project state is derived from the exact UGE state graph.\n'};
+ return {'project.godot':PROJECT,'main.tscn':SCENE,'main.gd':MAIN,'runtime.gd':RUNTIME,'story.json':JSON.stringify(graph),'README.txt':'Universal Game Editor Godot 4 narrative subset. Open project.godot in Godot 4. Authored RPG event state and read-only typed tables supported. No assets or audio/visual cues. Project state is derived from the exact UGE state graph.\n'};
 }
 return {compile,buildGraph,preflight,MAX_NODES,MAX_GRAPH_BYTES,MAX_HISTORY};
 });

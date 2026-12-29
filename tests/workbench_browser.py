@@ -8,8 +8,11 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     page=b.new_context(offline=True,accept_downloads=True).new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
     page.goto((root/'index.html').as_uri());page.locator('#addInt').click()
     var=page.locator('#variables small').first.inner_text();page.locator('#addEvent').click()
+    page.locator('#events').get_by_role('button',name='＋效果規則').click()
+    page.locator('#events .rules-visual').last.get_by_label('運算').select_option('add')
+    n=page.locator('#events .rules-visual').last.get_by_label('整數值');n.fill('5');n.press('Tab')
     effects=page.locator('#events label').filter(has_text='事件效果 JSON').locator('textarea')
-    effects.fill(json.dumps([{'variable':var,'op':'add','value':5}]));effects.press('Tab')
+    assert json.loads(effects.input_value())==[{'variable':var,'op':'add','value':5}]
     page.locator('#start').click();assert '"'+var+'": 5' in page.locator('#play').inner_text();assert 'event_' in page.locator('#play').inner_text()
     page.locator('#play').get_by_role('button',name='下一頁').click();page.locator('#back').click();assert '"'+var+'": 5' in page.locator('#play').inner_text()
     page.locator('#addTable').click();page.locator('#tables').get_by_role('button',name='＋欄位').click()
