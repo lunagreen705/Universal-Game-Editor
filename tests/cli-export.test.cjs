@@ -46,7 +46,7 @@ try{
   const generated=fs.readFileSync(html,'utf8');
   assert(generated.startsWith('<!doctype html>'));assert(generated.includes('中文離線試玩'));
   const packages={
-    renpy:'game/generated.rpy',godot:'project.godot',
+    renpy:'game/generated.rpy',godot:'project.godot','godot-av':'av_main.gd',
     unity:'ProjectSettings/ProjectVersion.txt',unreal:'UniversalNarrative.uproject'
   };
   for(const [engine,expected] of Object.entries(packages)){
@@ -80,6 +80,30 @@ try{
   const pictureZip=path.join(out,'picture-renpy.zip');
   success('renpy',mediaProject,pictureZip,['--media-root',media]);
   assert.deepEqual(zipEntries(pictureZip).get('game/uge_media/asset_pic.png'),png);
+  // Godot AV explicitly uses its own static capability subset. Verify copied
+  // PNG and valid silent PCM WAV bytes and AV graph; no native engine launch.
+  const av=C.clone(p),audio={id:'asset_audio',name:'PCM',kind:'audio',path:'audio/loop.wav',status:'approved',notes:''};
+  av.assets.push(audio);av.scenes[0].pages[0].cues.push({id:'cue_audio',at:0,type:'audio.play',channel:'bgm',asset:audio.id,loop:true,volume:.3});
+  const avProject=path.join(source,'godot-av.json');save(av,avProject);
+  fs.mkdirSync(path.join(media,'audio'));const wavFile=path.join(media,'audio','loop.wav');
+  const wav=Buffer.alloc(44+16000*2);
+  wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);fs.writeFileSync(wavFile,wav);
+  const avZip=path.join(out,'godot-av-media.zip');
+  const avReport=success('godot-av',avProject,avZip,['--media-root',media]);assert.equal(avReport.mediaCount,2);assert(avReport.warnings.some(w=>w.includes('WAV')));
+  const avEntries=zipEntries(avZip);assert(avEntries.has('av_main.gd'));assert.deepEqual(avEntries.get('uge_media/asset_pic.png'),png);assert.deepEqual(avEntries.get('uge_media/asset_audio.wav'),wav);
+  const graph=JSON.parse(avEntries.get('story.json').toString('utf8'));
+  assert.equal(graph.media.asset_pic.path,'res://uge_media/asset_pic.png');assert.equal(graph.media.asset_audio.frames,16000);
+  assert.equal(graph.nodes[graph.entry].stage.sprites[0].asset,'asset_pic');assert.equal(graph.nodes[graph.entry].stage.audio.bgm.asset,'asset_audio');
+  const avBad=path.join(out,'godot-av-invalid.zip');failure('godot-av',avProject,avBad,[],/--media-root/);assert(!fs.existsSync(avBad));
+  const oneShot=C.clone(av);oneShot.scenes[0].pages[0].cues.find(c=>c.id==='cue_audio').loop=false;save(oneShot,avProject);
+  failure('godot-av',avProject,avBad,['--media-root',media],/循環|單次/);assert(!fs.existsSync(avBad));
+  const delayed=C.clone(av);delayed.scenes[0].pages[0].cues[0].at=10;save(delayed,avProject);
+  failure('godot-av',avProject,avBad,['--media-root',media],/延時/);assert(!fs.existsSync(avBad));
+  const gif=C.clone(av);gif.assets[0].path='art/not-supplied.gif';save(gif,avProject);
+  failure('godot-av',avProject,avBad,['--media-root',media],/PNG\/JPEG|靜態 WebP/);assert(!fs.existsSync(avBad));
+  save(av,avProject);const badWav=Buffer.from(wav);badWav.writeUInt16LE(8,34);fs.writeFileSync(wavFile,badWav);
+  failure('godot-av',avProject,avBad,['--media-root',media],/PCM WAV|結構無效/);assert(!fs.existsSync(avBad));fs.writeFileSync(wavFile,wav);
+
   // Wrong header, absent and oversized file all fail without output.
   const badMediaOut=path.join(out,'bad-media.html');fs.writeFileSync(pic,Buffer.from('not PNG, but long enough'));
   failure('web',mediaProject,badMediaOut,['--media-root',media],/檔頭/);assert(!fs.existsSync(badMediaOut));
@@ -123,5 +147,5 @@ try{
     const badDoctor=spawnSync(python,[doctor,'--unity',path.join(dir,'missing-unity')],{encoding:'utf8',timeout:10000});
     assert.notEqual(badDoctor.status,0);assert.equal(JSON.parse(badDoctor.stdout).tools.unity.status,'invalid_explicit_path');
   }
-  console.log('OK offline CLI: five real outputs, ZIP entries and approved media bytes, bounded input, refusal before writes, protected paths, symlink escapes, exclusive create and doctor presence only.');
+  console.log('OK offline CLI: six real outputs incl. Godot static AV, ZIP entries and approved media bytes, bounded input, refusal before writes, protected paths, symlink escapes, exclusive create and doctor presence only.');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

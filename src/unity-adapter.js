@@ -3,7 +3,7 @@
 (function(root,f){const api=f(typeof module==='object'?require('./godot-adapter.js'):root.UGEGodot);if(typeof module==='object')module.exports=api;else root.UGEUnity=api;})(globalThis,function(G){
 'use strict';
 const MAX_NODES=G.MAX_NODES,MAX_BYTES=G.MAX_GRAPH_BYTES,MAX_HISTORY=G.MAX_HISTORY;
-function preflight(p){if(p?.rpg!=null||Object.hasOwn(p||{},'rpgSeed')||(Array.isArray(p?.events)&&p.events.some(e=>e&&Object.hasOwn(e,'rpgActions')))||p?.tables?.length)return {errors:['此 Unity 轉接器尚不支援 RPG 或資料表。'],warnings:[]};
+function preflight(p){if(p?.interaction!=null||(Array.isArray(p?.events)&&p.events.some(e=>e&&(Object.hasOwn(e,'interactionWhen')||Object.hasOwn(e,'interactionActions'))))||(Array.isArray(p?.scenes)&&p.scenes.some(s=>Array.isArray(s?.choices)&&s.choices.some(c=>c&&Object.hasOwn(c,'interactionWhen')))))return {errors:['此 Unity 轉接器尚不支援敘事互動。'],warnings:[]};if(p?.rpg!=null||Object.hasOwn(p||{},'rpgSeed')||(Array.isArray(p?.events)&&p.events.some(e=>e&&Object.hasOwn(e,'rpgActions')))||p?.tables?.length)return {errors:['此 Unity 轉接器尚不支援 RPG 或資料表。'],warnings:[]};
  const v=G.preflight(p),label=s=>s.replaceAll('Godot','Unity');
  return {errors:v.errors.map(label),warnings:v.warnings.map(label)};
 }

@@ -87,10 +87,24 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as p:
     page.locator('#audio-toggle').click()
     page.wait_for_function("() => !document.querySelector('audio[data-channel=bgm]').paused")
     assert page.locator('audio[data-channel=bgm]').evaluate('a=>a.loop')
+    # Reader volume multiplies, never replaces, authored channel volume.
+    page.locator('#reader-settings summary').click()
+    page.locator('#reader-pref-masterVolume').fill('0.5')
+    page.locator('#reader-pref-musicVolume').fill('0.4')
+    page.wait_for_function("() => Math.abs(document.querySelector('audio[data-channel=bgm]').volume-0.07)<0.001")
+    page.locator('#reader-pref-masterVolume').fill('1')
+    page.locator('#reader-pref-musicVolume').fill('1')
+    page.locator('#reader-settings summary').click()
     page.wait_for_function("() => document.getElementById('world').style.transform.includes('scale(1.4)')")
     page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
     assert page.locator('#world img').count()==1
+    page.locator('#reader-settings summary').click()
+    page.locator('#reader-pref-reducedMotion').check()
+    page.locator('#reader-settings summary').click()
     page.locator('#choices').get_by_role('button',name='離開',exact=False).click()
+    # Reduced motion draws visual endpoint immediately while the audio tween
+    # retains the original clock/volume progression.
+    assert page.locator('.sprite').evaluate("e=>e.style.left")=='80%'
     page.wait_for_function("() => document.querySelector('.sprite').style.left === '80%'")
     assert page.locator('.sprite').evaluate("e=>e.style.opacity")=='0.7'
     page.wait_for_function("() => Math.abs(document.querySelector('audio[data-channel=bgm]').volume-0.1)<0.001")
@@ -217,5 +231,92 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as p:
     assert page.locator('#choices').get_by_role('button',name='離開',exact=True).count()==1
     assert not [u for u in requests if u.startswith(('http://','https://'))], requests
     assert not errors, errors
+    # Dedicated exported reader flow: slow typing, scoped controls, auto
+    # pauses before choice, variant-aware skip-read and active-path history.
+    reader_story=folder/'reader-story.html'
+    subprocess.run(['node','-e',r'''
+const fs=require('node:fs'),C=require('./src/core.js'),W=require('./src/web-adapter.js'),I=require('./src/interaction.js');
+const p=C.fresh(),s=p.scenes[0],left=C.scene('左路'),right=C.scene('右路');p.scenes.push(left,right);
+s.pages[0].text='原始開場';s.pages.push({id:'second_page',speaker:null,text:'逐字閱讀這一段長正文 🐱',effects:[],direction:{durationMs:1800},cues:[{id:'slow_camera',at:0,type:'camera.set',x:.5,y:.5,zoom:1.2,durationMs:1800}]});
+left.pages[0].text='左側正文';right.pages[0].text='右側正文';
+s.choices=[{id:'again',label:'再訪',target:s.id,when:[],effects:[]},{id:'left',label:'向左',target:left.id,when:[],effects:[]},{id:'right',label:'向右',target:right.id,when:[],effects:[]}];
+p.interaction=I.empty();p.interaction.flags=[{id:'met',initial:false}];p.interaction.tones=[{id:'warm',name:'Warm',initial:0}];
+p.interaction.dialogue=[{page:s.pages[0].id,variants:[{id:'warm_variant',tone:'warm',text:'已改變語氣的新正文',when:[{kind:'flag',flag:'met',value:true}]}]}];
+p.events=[{id:'warm_event',name:'Warm',trigger:{kind:'choice',target:'again'},once:true,when:[],effects:[],interactionActions:[{type:'set_flag',flag:'met',value:true}]}];
+fs.writeFileSync(process.argv[1],W.compile(p));
+''',str(reader_story)],cwd=ROOT,check=True)
+    page.goto(reader_story.as_uri())
+    assert page.locator('#body').inner_text()=='原始開場'
+    page.locator('#reader-settings summary').click()
+    page.locator('#reader-pref-textSpeed').fill('1')
+    page.locator('#reader-pref-autoDelayMs').fill('0')
+    page.locator('#reader-pref-skipDelayMs').fill('0')
+    page.locator('#reader-pref-fontScale').fill('1.5')
+    page.locator('#reader-pref-highContrast').check()
+    assert page.locator('html').get_attribute('data-high-contrast')=='true'
+    assert page.locator('#reader-scope').evaluate("x=>x.style.getPropertyValue('--reader-scale')")=='1.5'
+    page.locator('#reader-pref-textSpeed').press('Enter')
+    assert page.locator('#body').inner_text()=='原始開場'
+    page.locator('#reader-settings summary').click()
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    assert page.locator('#body').inner_text()!='逐字閱讀這一段長正文 🐱'
+    page.locator('#reader-scope').focus()
+    page.keyboard.press('ArrowRight')
+    assert page.locator('#body').inner_text()=='逐字閱讀這一段長正文 🐱'
+    page.keyboard.press('ArrowRight')
+    assert page.locator('#choices button').count()==3
+    page.locator('#choices').get_by_role('button',name='再訪',exact=True).click()
+    assert page.locator('#body').inner_text()!='已改變語氣的新正文'
+    page.locator('#reader-skip').click()
+    assert page.locator('#reader-mode').inner_text()=='手動','unread tone variant must not be skipped'
+    page.locator('#reader-reveal').click()
+    assert page.locator('#body').inner_text()=='已改變語氣的新正文'
+    page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
+    page.locator('#reader-reveal').click()
+    page.locator('#reader-auto').click()
+    page.wait_for_timeout(120)
+    assert page.locator('#choices button').count()==1,'auto waits for authored stage cue duration'
+    page.wait_for_function("() => document.querySelectorAll('#choices button').length===3")
+    page.wait_for_timeout(150)
+    assert page.locator('#choices button').count()==3,'auto must not choose'
+    assert page.locator('#reader-mode').inner_text()=='自動播放'
+    page.locator('#reader-stop').click()
+    page.locator('#choices').get_by_role('button',name='向左',exact=True).click()
+    page.locator('#reader-reveal').click()
+    page.locator('#reader-backlog summary').click()
+    page.wait_for_function("() => document.getElementById('reader-log').textContent.includes('左側正文')")
+    assert page.locator('#reader-log [data-variant="warm_variant"]').count()==1
+    count=page.locator('#reader-log li').count()
+    page.locator('#rollback').click()
+    assert '左側正文' not in page.locator('#reader-log').inner_text()
+    assert page.locator('#reader-log li').count()==count-1
+    page.locator('#choices').get_by_role('button',name='向右',exact=True).click()
+    page.locator('#reader-reveal').click()
+    assert '右側正文' in page.locator('#reader-log').inner_text()
+    assert '左側正文' not in page.locator('#reader-log').inner_text()
+    # Restoring the exported route rebuilds the correct history and stops auto.
+    with page.expect_download() as download:
+        page.locator('#save-file').click()
+    reader_save=folder/'reader-save.json';download.value.save_as(reader_save)
+    assert json.loads(reader_save.read_text(encoding='utf-8'))['route'][-1]=='right'
+    page.locator('#restart').click()
+    page.locator('#reader-skip').click()
+    page.wait_for_function("() => document.querySelectorAll('#choices button').length===3")
+    assert page.locator('#reader-mode').inner_text()=='手動'
+    page.locator('#file').set_input_files(str(reader_save))
+    page.wait_for_function("() => document.getElementById('status').textContent==='已載入存檔。'")
+    assert page.locator('#body').inner_text()=='右側正文'
+    assert '左側正文' not in page.locator('#reader-log').inner_text()
+    assert '已改變語氣的新正文' in page.locator('#reader-log').inner_text()
+    page.locator('#reader-settings summary').click()
+    page.locator('#reader-save-prefs').click()
+    preference_status=page.locator('#reader-pref-status').inner_text()
+    assert '已儲存' in preference_status or '無法儲存' in preference_status
+    if '已儲存' in preference_status:
+        page.reload()
+        assert page.locator('#reader-pref-textSpeed').input_value()=='1'
+        assert page.locator('#reader-pref-highContrast').is_checked()
+    assert not [u for u in requests if u.startswith(('http://','https://'))], requests
+    assert not errors, errors
     browser.close()
-print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, RPG authored actions and replay, read-only typed catalog pagination, narrative interaction gates/variants/projections, XSS and external network checks.')
+print('OK real offline Chromium standalone player: text/branch/event gates, portable save/import/rollback, embedded PNG/WAV, stage persistence, tweens, audio opt-in and stop, RPG authored actions and replay, read-only typed catalog pagination, narrative interaction gates/variants/projections, reader pacing/auto/skip/backlog/preferences/keyboard, XSS and external network checks.')

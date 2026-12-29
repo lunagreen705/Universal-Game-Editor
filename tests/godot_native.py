@@ -20,6 +20,9 @@ func check(ok: bool, note: String) -> bool:
 	return true
 
 func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://story.json"))
 	var expected: Array = JSON.parse_string(FileAccess.get_file_as_string("res://expected.json"))
 	var player = Runtime.new(data)
@@ -45,6 +48,17 @@ func _initialize() -> void:
 	else:
 		if not check(player.get_tables().is_empty(), "old graph no new fields"):
 			return
+	var with_interaction: bool = player.get_interaction_view() != null
+	if with_interaction:
+		if not check(player.get_interaction_view() == expected[0]["view"] and not player.interaction_summary().contains("RECORD_FOUND_TITLE") and not player.interaction_summary().contains("EVIDENCE_VISIBLE_AFTER_REVEAL"), "entry hides locked interaction content"):
+			return
+		var v: Dictionary = player.get_interaction_view()
+		v.clear()
+		if not check(player.get_interaction_view() == expected[0]["view"], "projection getter defensive copy"):
+			return
+	else:
+		if not check(player.interaction_summary() == "", "legacy interaction absent"):
+			return
 	if not check(player.current()["position"] == expected[0]["position"], "entry snapshot"):
 		return
 	for i in range(1, expected.size()):
@@ -54,6 +68,18 @@ func _initialize() -> void:
 			print("ACTUAL: ", player.current()["position"])
 			print("EXPECT: ", expected[i]["position"])
 			return
+		if with_interaction:
+			if not check(player.get_interaction_view() == expected[i]["view"] and player.current()["display"]["text"] == expected[i]["text"], "visible projection/author dialogue " + str(i)):
+				return
+			var summary: String = player.interaction_summary()
+			if not check(not summary.contains("UNREVEALED_TEXT") and not summary.contains("UNFOUND_TEXT") and not summary.contains("LOCKED_NOTE_CONTENT"), "locked content not rendered"):
+				return
+			if i == 2:
+				if not check(summary.contains("RECORD_FOUND_TITLE") and summary.contains("EVIDENCE_VISIBLE_AFTER_REVEAL") and not summary.contains("RECORD_READ_CONTENT") and not summary.contains("NOTE_UNLOCKED_CONTENT"), "found-but-unread record body gated"):
+					return
+			elif i >= 4:
+				if not check(summary.contains("RECORD_READ_CONTENT") and summary.contains("NOTE_UNLOCKED_CONTENT") and summary.contains("PERSONAL_NOTE_CONTENT"), "read and notes are displayed"):
+					return
 	var save: String = player.save_text()
 	var last: Dictionary = player.current()
 	if not check(last["position"]["ended"], "ending"):
@@ -76,6 +102,33 @@ func _initialize() -> void:
 		return
 	if not check(restored.load_text(save) and restored.current() == last, "restore after rollback"):
 		return
+	if with_interaction:
+		while restored.route.size() > 3:
+			restored.back()
+		if not check(restored.get_interaction_view() == expected[2]["view"] and not restored.interaction_summary().contains("RECORD_READ_CONTENT"), "rollback hides later interaction content"):
+			return
+		if not check(restored.load_text(save) and restored.current() == last, "restore full interaction state"):
+			return
+		# Actual native UI method entry, compare visible control text and rollback.
+		var scene: PackedScene = preload("res://main.tscn")
+		var ui = scene.instantiate()
+		root.add_child(ui)
+		await process_frame
+		ui.toggle_interaction()
+		if not check(ui.interaction_label.visible and not ui.interaction_label.text.contains("RECORD_FOUND_TITLE"), "native entry panel"):
+			return
+		ui.choose("")
+		ui.choose("ab")
+		if not check(ui.story_label.text == "DIALOGUE_ORDER_AB" and ui.interaction_label.text.contains("RECORD_FOUND_TITLE") and not ui.interaction_label.text.contains("RECORD_READ_CONTENT"), "native unread panel"):
+			return
+		ui.choose("")
+		ui.choose("read")
+		if not check(ui.interaction_label.text.contains("RECORD_READ_CONTENT") and ui.interaction_label.text.contains("PERSONAL_NOTE_CONTENT"), "native unlocked panel"):
+			return
+		ui.rollback()
+		if not check(not ui.interaction_label.text.contains("RECORD_READ_CONTENT"), "native UI rollback hides unread body"):
+			return
+		ui.queue_free()
 	print("NATIVE_PARITY_OK")
 	quit(0)
 '''
@@ -96,11 +149,11 @@ def run():
         env["GODOT_SILENCE_ROOT_WARNING"] = "1"
         gen = r"""
 const fs=require('node:fs'),path=require('node:path'),G=require('./src/godot-adapter.js'),T=require('./tests/godot-adapter.test.cjs');
-const dir=process.argv[1],mode=process.argv[2],p=mode==="rpg"?T.rpgFixture():T.fixture();
+const dir=process.argv[1],mode=process.argv[2],p=mode==="rpg"?T.rpgFixture():mode==="interaction"?T.interactionFixture():T.fixture();
 for(const [name,s] of Object.entries(G.compile(p)))fs.writeFileSync(path.join(dir,name),s);
-fs.writeFileSync(path.join(dir,'expected.json'),JSON.stringify(mode==='rpg'?T.rpgExpected(p):T.expected(p)));
+fs.writeFileSync(path.join(dir,'expected.json'),JSON.stringify(mode==='rpg'?T.rpgExpected(p):mode==='interaction'?T.interactionExpected(p):T.expected(p)));
 """
-        for mode in ("legacy", "rpg"):
+        for mode in ("legacy", "rpg", "interaction"):
             project = Path(tmp) / mode
             project.mkdir()
             subprocess.run(["node", "-e", gen, str(project), mode], cwd=ROOT, check=True, capture_output=True, text=True, timeout=30)
@@ -115,7 +168,7 @@ fs.writeFileSync(path.join(dir,'expected.json'),JSON.stringify(mode==='rpg'?T.rp
             invoke("--quit-after", "3") # actual generated UI scene/script startup
             output = invoke("--script", "res://native_test.gd")
             assert "NATIVE_PARITY_OK" in output, output
-    print("OK native Godot 4: generated UI starts, core route/once-event/RPG parity, typed table getter, save/rollback/rejection.")
+    print("OK native Godot 4: generated UI starts, core route/once-event/RPG parity, typed table getter, interaction gating/native UI, save/rollback/rejection.")
 
 if __name__ == "__main__":
     run()

@@ -1,5 +1,5 @@
 """Author workspace drives every export, including ZIP and supplied real synthetic media."""
-import os,json,tempfile,zipfile,base64
+import os,json,tempfile,zipfile,struct,zlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1]
@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     d=Path(t);exe=os.environ.get('CHROMIUM_PATH');b=p.chromium.launch(**({'executable_path':exe} if exe else {}),args=['--no-sandbox'])
     page=b.new_context(offline=True,accept_downloads=True).new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept());page.goto((root/'index.html').as_uri())
     page.locator('#preflightAdapters').click();page.wait_for_function("document.querySelector('#adapterReport').textContent.includes('Unity')")
-    result=json.loads(page.locator('#adapterReport').inner_text());assert set(result)=={'Web','RenPy','Godot','Unity','Unreal'} and all(not x['errors'] for x in result.values()),result
+    result=json.loads(page.locator('#adapterReport').inner_text());assert set(result)=={'Web','RenPy','Godot','Godot AV','Unity','Unreal'} and all(not x['errors'] for x in result.values()),result
     for button,expected in [('godot','project.godot'),('unity','ProjectSettings/ProjectVersion.txt'),('unreal','UniversalNarrative.uproject'),('renpyPackage','game/generated.rpy')]:
         with page.expect_download() as x:page.locator('#'+button).click()
         out=d/(button+'.zip');x.value.save_as(out)
@@ -18,12 +18,16 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     page.locator('#direction').get_by_label('演出 cue 類型').select_option('sprite.set')
     page.locator('#direction').get_by_role('button',name='＋演出 cue').click()
     media=d/'media';(media/'art').mkdir(parents=True)
-    (media/'art'/'demo.png').write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+hkwAAAABJRU5ErkJggg=='))
+    def chunk(tag,data):return struct.pack('!I',len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data)&0xffffffff)
+    (media/'art'/'demo.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',1,1,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes([0,1,2,3,255])))+chunk(b'IEND',b''))
     page.locator('#projectMedia').set_input_files(str(media))
     with page.expect_download() as x:page.locator('#web').click()
     web=d/'play.html';x.value.save_as(web);player=page.context.new_page();player.goto(web.as_uri());player.wait_for_function("document.querySelector('#world img')?.naturalWidth === 1");player.close()
     with page.expect_download() as x:page.locator('#renpyPackage').click()
     rpy=d/'renpy.zip';x.value.save_as(rpy)
     with zipfile.ZipFile(rpy) as z:assert z.testzip() is None and any('.png' in name for name in z.namelist())
+    with page.expect_download() as x:page.locator('#godotAV').click()
+    godotav=d/'godot-av.zip';x.value.save_as(godotav)
+    with zipfile.ZipFile(godotav) as z:assert 'av_main.gd' in z.namelist() and any('.png' in name for name in z.namelist()) and z.testzip() is None
     assert not errors,errors;b.close()
-print('OK author export: five adapter preflights, four ZIP projects, embedded approved image for Web and RenPy.')
+print('OK author export: six adapter preflights, five engine ZIP modes, embedded approved image for Web, RenPy and Godot AV.')

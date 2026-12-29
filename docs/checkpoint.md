@@ -69,3 +69,5 @@ const updated = K.recoverTextRevision(oldProject, editedProject, oldCheckpoint, 
 ## 驗收
 
 `node --test tests/checkpoint.test.cjs` 涵蓋現行實際 Web runtime、各三種圖引擎 adapter 生成的素材圖與文字存檔橋接、事件與狀態等價、Web/Godot 的 RPG RNG/時間與唯讀資料表，Web 素材位元組版本、重播篡改、過期版本、非法跳轉、歧義選項、原生存檔拒絕與明確審閱的文字改稿。這套測試驗證資料與執行語義，並不把 Unity/Unreal 原生建置或任意現有遊戲的原生存檔宣稱為已支援。
+
+0.9 Godot AV：新增 `godot-av` 匯出目標，使用目前核准實際素材與擴展 stage 圖（aN 節點）。讀回須原始圖精確相等或明確確認為目前圖；修訂指紋綁定素材 bytes。由同一通用 authored choice 路線重放，不猜測未能唯一辨識的分支，也不恢復音軌樣本游標。

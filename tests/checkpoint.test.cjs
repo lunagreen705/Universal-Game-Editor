@@ -139,3 +139,13 @@ assert.throws(()=>K.importSave(m,ms),/缺少核准素材/);
 const changed=Buffer.from(png);changed[changed.length-1]^=1;
 assert.throws(()=>K.importSave(m,ms,{webOptions:{media:[{id:'art',mime:'image/png',bytes:changed}]}}),/不相容/);
 console.log('OK portable checkpoints: exact Core route/state, Web/Godot RPG/tables and Web media, graph file identity and cross-engine bridge, ambiguous/stale/tampered rejection, reviewed text-only revision recovery.');
+// Godot AV route node IDs are stage-expanded (aN), bound to exact media and graph.
+const AV=require('../src/godot-av.js');const avp=C.clone(m);delete avp.scenes[0].pages[0].direction;
+const avcp=K.create(avp,[null]),avsave=K.exportSave(avp,avcp,'godot-av',{webOptions});
+assert(JSON.parse(avsave).route.every(x=>x.startsWith('a')));
+const avgraph=AV.compile(avp,webOptions)['story.json'];
+assert.deepEqual(K.importSave(avp,avsave,{webOptions,sourceGraph:avgraph}).checkpoint,avcp);
+assert.equal(K.importSave(avp,avsave,{webOptions,currentGraph:true}).source,'godot-av');
+assert.throws(()=>K.importSave(avp,avsave,{webOptions:{media:[{id:'art',mime:'image/png',bytes:changed}]},currentGraph:true}),/版本|素材/);
+assert.throws(()=>K.importSave(avp,avsave,{webOptions,sourceGraph:avgraph.replace('"stage"','"tampered"')}),/不一致/);
+console.log('OK Godot AV stage-node portable bridge and exact media revision.');

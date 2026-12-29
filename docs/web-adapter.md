@@ -10,6 +10,16 @@
 - 匯出/匯入存檔（`.uge-save.json`）可跨瀏覽器傳遞。存檔記錄專案 ID、依中立資料（含 RPG 定義與種子、敘事互動設定）及所嵌入素材位元組計算的版本指紋、穩定選項 ID／一般前進的操作紀錄；載入重新執行全部操作而不是相信外部寫入的變數或舞台狀態。無效操作、格式、專案／版本／素材內容不符或超限時保持現況不變。上限 10,000 步、2 MiB。版本指紋是內容相容性保護，不是密碼學簽章；新版改稿的存檔遷移未實作。
 - 瀏覽器快存是可選的本機單槽（可能受 file://／隱私模式限制）。遇儲存空間受限時仍可使用可攜 JSON。
 
+## 實際匯出閱讀器控制
+
+- 預設即時顯示、手動前進，保留原有閱讀方式。閱讀設定可調 0–240 字／秒（0 為立即）；慢速時「下一頁」或故事區域前進鍵第一次會揭露全文，再按才執行下一步 Core 路線。另有「顯示全文」。文字按 Unicode code point 顯示，不截斷 surrogate pair；不宣稱複合字素逐格輸出。
+- 「自動」等待正文完整與所設定的停留時間（0–10,000 ms），同時等待正在進行的作者音畫頁演出結束。它只前進文字與接續，不自動選擇，玩家明確選擇後可繼續自動。每個動畫畫格最多前進一步。
+- 「跳過已讀」使用穩定頁 ID 與實際作者語氣變體 ID 作已讀身份，只跳過本工作階段先前完整顯示的頁/變體。遇到未讀變體或選項停止跳讀，不能誤跳過同一頁的新語氣。跳讀等待 0–3,000 ms，可跳過已讀頁的動畫等待。回退、重新開始、讀檔、展開閱讀紀錄／設定或點「停止播放」切回手動；無效前進也停止自動，不部分提交路線。
+- 「閱讀紀錄」由真正 portable runtime 的當前路線依序產生，含實際解析後角色、場次及變體文字。回退截除已放棄分支；新一輪真正重訪才新增紀錄。當前未揭露的文字不會在紀錄提早完整顯示。讀檔會由路線重播一次建立紀錄，重新開始清空路線但保留本次已讀集合。讀者已讀集合僅控制閱讀便利，不是遊戲規則，也不欺騙其他引擎的存檔。
+- 設定有高對比、正文及紀錄字體比例 0.75–2、減少動態。減少動態立即顯示文字及頁面視覺終值（包括鏡頭、轉場）；音訊 cue 仍依原作者時間軸更新，不會因減少視覺動態而提早觸發音效。背景分頁不會累積文字快轉時間。
+- 總音量、配樂、環境音、音效、語音倍率 0–1，預設均為 1；讀者音量與作者音軌音量相乘。不能繞過「啟用聲音」同意或瀏覽器限制。設定可明確按「儲存閱讀偏好」保存至此作品本機瀏覽器，若無法讀取/格式錯誤則使用預設；儲存失敗會回報。閱讀速度、閱讀模式、已讀記憶、音量與可及性不是 route-only 遊戲存檔欄位；已有遊戲存檔格式及版本指紋保留，不宣稱跨裝置同步偏好。
+- 故事區域可聚焦，Enter／空白／→／PgDn 前進，←／Backspace／PgUp 回退，Esc 停止自動／跳讀。操作只限故事區域，不攔截輸入、按鈕、連結、選單、組字、修飾鍵或重覆按鍵；選項保持正常可聚焦按鈕。逐字動畫不逐字觸發輔助語音提示，完整頁／決策／結尾才更新 aria-live。未宣稱完整 WCAG 認證。
+
 ## 音畫演出與選擇的素材實檔
 
 `UGEWeb.requiredMedia(project)` 回傳使用 sprite.set 或 audio.play cue 的素材 ID 清單。作者透過介面自行選取本機對應素材檔，明確供應位元組，不由清冊的路徑發出 HTTP/file 讀取：
@@ -62,7 +72,7 @@ if (!errors.length) {
 - `UGEWeb.requiredMedia(project) -> string[]`：使用中的圖片／聲音素材 ID。
 - `UGEWeb.preflight(project, options?) -> {errors,warnings}`
 - `UGEWeb.compile(project, options?) -> string`；遇 errors 時拋錯。整合工作台時建議先顯示 warnings，確保作者能看到未抵達場次及不嵌入的清冊項目。
-- `UGEWeb.createRuntime(project, options?)`：供 Node/回歸使用，提供 `snapshot()`、`advance(choiceId|null)`、`options()`、`view()`、`rollback()`、`restart()`、`serialize()`、`load(jsonString)`、`direction()`、`directionAt(ms)`、`rpgState()`、`rpgLog()`、`interactionView()` 與 `dialogue()`。讀取 API 回傳獨立資料快照，不能改變玩家狀態。它與輸出 HTML 共用同一個固定 runtime 函式，中立 core 是預檢及語義對照來源，演出使用同一份 `UGEDirection.portableRuntime`，RPG 使用同一份 `UGERPG.portableRuntime`，敘事互動則使用 `UGEInteraction.portableRuntime`。
+- `UGEWeb.createRuntime(project, options?)`：供 Node/回歸使用，提供 `snapshot()`、`advance(choiceId|null)`、`options()`、`view()`、`rollback()`、`restart()`、`serialize()`、`load(jsonString)`、`direction()`、`directionAt(ms)`、`rpgState()`、`rpgLog()`、`interactionView()` 與 `dialogue()`，以及 `backlog()`（當前路線已到達頁面的角色、正文、變體及位置）、`route()` 與 `routeLength()`。讀取 API 回傳獨立資料快照，不能改變玩家狀態。它與輸出 HTML 共用同一個固定 runtime 函式，中立 core 是預檢及語義對照來源，演出使用同一份 `UGEDirection.portableRuntime`，RPG 使用同一份 `UGERPG.portableRuntime`，敘事互動則使用 `UGEInteraction.portableRuntime`。
 
 瀏覽器工作台應在 core、direction、RPG 與 interaction 後載入 `src/web-adapter.js`。輸出按鈕下載 compile 回傳的文字並使用 `.html` 副檔名，不需額外外部使用者程式。
 
@@ -73,4 +83,4 @@ node --test tests/web-adapter.test.cjs
 CHROMIUM_PATH=/path/to/chromium python tests/web_adapter_browser.py
 ```
 
-Node 測試逐步對照 core 的 scene/index/state/firedEvents/ended、分支與整數限制、事件一次／每次、回退與改稿拒絕、存檔失敗原子性及未支援能力拒絕；另逐樣比對 UGEDirection 的頁演出與延續狀態，測試核准素材、MIME、檔頭、位元組大小、素材變更拒絕、缺件與重複檢查；另逐步比對核心 RPG 完整狀態、種子、交易、檢定、地點、戰鬥與回退，驗證路線動作失敗預檢拒絕、唯讀資料型別與引用、互動狀態／台詞逐步核心對照、條件選項、留痕、控制詞彙搜尋與閱讀、未揭露項目不在投影、混合 RPG／互動失敗的原子性拒絕。實際離線 Chromium 以 file:// 開啟匯出之 HTML：惡意文字保持字面顯示，無外部請求或 JS 注入；分支、存讀與回退；實際解碼內嵌 PNG 與無聲 PCM WAV，測試鏡頭、立繪位置／透明度、音訊 opt-in、音量、循環、停止、舞台延續、回退及讀檔；實際 RPG 狀態面板、檢定與戰鬥結果、交易後庫存、時間推進、存讀重播及型別圖鑑分頁；互動檔案檢索、閱讀/未閱讀狀態、證物、筆記、留痕語氣變體、跨 RPG 狀態與存讀回退、隱藏內容不出現在正常玩家畫面，惡意內容不執行。其他實體瀏覽器、行動裝置、全部影音格式和正式引擎輸出仍待各別驗收。
+Node 測試逐步對照 core 的 scene/index/state/firedEvents/ended、分支與整數限制、事件一次／每次、回退與改稿拒絕、存檔失敗原子性及未支援能力拒絕；另逐樣比對 UGEDirection 的頁演出與延續狀態，測試核准素材、MIME、檔頭、位元組大小、素材變更拒絕、缺件與重複檢查；另逐步比對核心 RPG 完整狀態、種子、交易、檢定、地點、戰鬥與回退，驗證路線動作失敗預檢拒絕、唯讀資料型別與引用、互動狀態／台詞逐步核心對照、條件選項、留痕、控制詞彙搜尋與閱讀、未揭露項目不在投影、混合 RPG／互動失敗的原子性拒絕。實際離線 Chromium 以 file:// 開啟匯出之 HTML：惡意文字保持字面顯示，無外部請求或 JS 注入；分支、存讀與回退；實際解碼內嵌 PNG 與無聲 PCM WAV，測試鏡頭、立繪位置／透明度、音訊 opt-in、音量、循環、停止、舞台延續、回退及讀檔；實際 RPG 狀態面板、檢定與戰鬥結果、交易後庫存、時間推進、存讀重播及型別圖鑑分頁；互動檔案檢索、閱讀/未閱讀狀態、證物、筆記、留痕語氣變體、跨 RPG 狀態與存讀回退、隱藏內容不出現在正常玩家畫面，惡意內容不執行。新增真實離線匯出 HTML 閱讀器驗收：慢速文字及手動揭露、局部鍵盤控制、作者頁演出等待後的自動前進與選項暫停、未讀語氣變體防跳讀、分支回退紀錄、載入重播、可及性設定、實際音量倍率、減少動態視覺終值及本機偏好。其他實體瀏覽器、行動裝置、全部影音格式和正式引擎輸出仍待各別驗收。

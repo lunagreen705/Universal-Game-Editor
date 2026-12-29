@@ -5,9 +5,9 @@
   typeof module==='object'?require('./web-adapter.js'):root.UGEWeb,
   typeof module==='object'?require('./godot-adapter.js'):root.UGEGodot,
   typeof module==='object'?require('./unity-adapter.js'):root.UGEUnity,
-  typeof module==='object'?require('./unreal-adapter.js'):root.UGEUnreal);
+  typeof module==='object'?require('./unreal-adapter.js'):root.UGEUnreal,typeof module==='object'?require('./godot-av.js'):root.UGEGodotAV);
  if(typeof module==='object')module.exports=api;else root.UGECheckpoint=api;
-})(globalThis,function(C,W,G,U,N){
+})(globalThis,function(C,W,G,U,N,AV){
 'use strict';
 const FORMAT='uge-portable-checkpoint',VERSION=1,MAX_STEPS=10000,MAX_BYTES=8*1024*1024;
 const enc=new TextEncoder(),plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
@@ -101,9 +101,10 @@ const serialize=(p,input)=>JSON.stringify(verify(p,input).checkpoint);
 function ensureMatch(expected,actual,where){
  if(!equal(expected,actual))fail(where+' 與核心完整狀態不符');
 }
-function graphFor(p,engine){
+function graphFor(p,engine,mediaOptions){
  let graph,wire;
  if(engine==='godot')graph=G.buildGraph(p);
+ else if(engine==='godot-av'){if(!AV)fail('Godot AV 模組尚未載入');graph=AV.buildGraph(p,mediaOptions||{});}
  else if(engine==='unity')graph=U.buildGraph(p);
  else if(engine==='unreal'){
   // Source and data export must actually be supported, not just the underlying
@@ -126,7 +127,7 @@ function sourceGraphMatches(graph,engine,sourceGraph,currentGraph){
  if(engine==='unreal'){
   if(boundedText(sourceGraph,N.MAX_GRAPH_TEXT_BYTES).replaceAll('\r\n','\n')!==graph.wire)fail('Unreal 原匯出狀態圖與目前轉接器不一致，不能猜測節點 ID');
  }else{
-  const parsed=parse(sourceGraph,engine==='godot'?G.MAX_GRAPH_BYTES:U.MAX_BYTES);
+  const parsed=parse(sourceGraph,(engine==='godot'||engine==='godot-av')?G.MAX_GRAPH_BYTES:U.MAX_BYTES);
   if(!equal(parsed,graph.artifact))fail('原匯出狀態圖與目前轉接器不一致，不能猜測節點 ID');
  }
 }
@@ -205,8 +206,10 @@ function importSave(p,raw,{webOptions,sourceGraph,currentGraph}={}){
    ensureMatch(replayWeb(p,player,commands),loaded,'Web 存檔');
   }else if(save?.format==='uge-godot-save'||save?.format==='uge-unity-save'){
    source=save.format==='uge-godot-save'?'godot':'unity';boundedText(raw,1024*1024);
-   if(!exact(save,['format','schema','projectId','revision','route'])||save.schema!==1||save.projectId!==p.id||!Array.isArray(save.route)||!save.route.length||save.route.length>10000||save.route.some(n=>typeof n!=='string'||!/^n(0|[1-9][0-9]*)$/.test(n)))fail('引擎存檔專案或路線格式不符');
-   const graph=graphFor(p,source);
+   if(!exact(save,['format','schema','projectId','revision','route'])||save.schema!==1||save.projectId!==p.id||!Array.isArray(save.route)||!save.route.length||save.route.length>10000||save.route.some(n=>typeof n!=='string'||!(source==='godot'?/^[na](0|[1-9][0-9]*)$/:/^n(0|[1-9][0-9]*)$/).test(n)))fail('引擎存檔專案或路線格式不符');
+   let graph;
+   if(source==='godot'){try{graph=graphFor(p,'godot');}catch{}if(!graph||save.revision!==graph.revision){try{graph=graphFor(p,'godot-av',webOptions);source='godot-av';}catch(e){fail('Godot 存檔版本／AV 素材不符：'+e.message);}}}
+   else graph=graphFor(p,source);
    if(save.revision!==graph.revision)fail('引擎存檔版本不符');
    sourceGraphMatches(graph,source,sourceGraph,currentGraph);
    commands=graphRouteToCommands(p,graph,save.route);
@@ -220,10 +223,10 @@ function exportSave(p,input,engine,{webOptions}={}){
   const player=webPlayer(p,webOptions);ensureMatch(position,replayWeb(p,player,commands),'Web 匯出結尾');
   return boundedText(player.serialize(),W.MAX_SAVE_BYTES);
  }
- if(!['godot','unity','unreal'].includes(engine))fail('不支援的目標引擎存檔：'+engine);
- const graph=graphFor(p,engine),route=commandsToGraphRoute(p,graph,commands);
+ if(!['godot','godot-av','unity','unreal'].includes(engine))fail('不支援的目標引擎存檔：'+engine);
+ const graph=graphFor(p,engine,webOptions),route=commandsToGraphRoute(p,graph,commands);
  if(engine==='unreal')return unrealWrite(graph,route);
- return boundedText(JSON.stringify({format:'uge-'+engine+'-save',schema:1,projectId:p.id,revision:graph.revision,route}),1024*1024);
+ return boundedText(JSON.stringify({format:'uge-'+(engine==='godot-av'?'godot':engine)+'-save',schema:1,projectId:p.id,revision:graph.revision,route}),1024*1024);
 }
 function textOnly(project){
  const source=C.clone(project),values=new Map();
