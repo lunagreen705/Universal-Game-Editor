@@ -91,52 +91,52 @@ NATIVE=r'''
 testcase uge_graph_native:
     assert screen "uge_graph_reader" timeout 4.0
     assert id "graph_body" timeout 4.0
-    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "Raw story [missing_var] {a=call:never_execute}Text{/a}")
-    assert eval (uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50 and uge_graph_current(uge_graph_route)["position"]["firedEvents"] == ["equip"])
+    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "Raw story [missing_var] {a=call:never_execute}Text{/a}") timeout 4.0
+    assert eval (uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50 and uge_graph_current(uge_graph_route)["position"]["firedEvents"] == ["equip"]) timeout 4.0
     click id "graph_edge_0"
-    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and len(uge_graph_route) == 2)
+    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and len(uge_graph_route) == 2) timeout 4.0
     click id "graph_edge_0"
     assert id "graph_body" timeout 4.0
-    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_AB [literal] {b}literal{/b}" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 45)
-    assert eval (uge_graph_interaction_view(uge_graph_route)["records"] == [{"id": "record", "title": "RECORD_FOUND", "read": False}] and "interaction" not in uge_graph_public_state(uge_graph_route))
+    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_AB [literal] {b}literal{/b}" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 45) timeout 4.0
+    assert eval (uge_graph_interaction_view(uge_graph_route)["records"] == [{"id": "record", "title": "RECORD_FOUND", "read": False}] and "interaction" not in uge_graph_public_state(uge_graph_route)) timeout 4.0
     click id "graph_interaction"
     assert id "graph_panel" timeout 4.0
-    assert eval ("CLUE_BODY" in uge_graph_panel(uge_graph_route, "interaction", 0)["text"] and "RECORD_READ_BODY" not in uge_graph_panel(uge_graph_route, "interaction", 0)["text"])
+    assert eval ("CLUE_BODY" in uge_graph_panel(uge_graph_route, "interaction", 0)["text"] and "RECORD_READ_BODY" not in uge_graph_panel(uge_graph_route, "interaction", 0)["text"]) timeout 4.0
     click id "graph_tables"
     assert id "graph_table_1" timeout 4.0
     click id "graph_table_1"
     assert id "graph_table_panel" timeout 4.0
-    assert eval (uge_graph_row("records", "first")["values"]["score"] == 9007199254740991 and uge_graph_row("records", "first")["values"]["active"] is True and uge_graph_row("records", "second")["values"]["owner"] is None)
+    assert eval (uge_graph_row("records", "first")["values"]["score"] == 9007199254740991 and uge_graph_row("records", "first")["values"]["active"] is True and uge_graph_row("records", "second")["values"]["owner"] is None) timeout 4.0
     click id "graph_story"
     click id "graph_save"
     assert eval FileLoadable(1) timeout 4.0
     click id "graph_edge_0"
-    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and [e["action"] for e in uge_graph_current(uge_graph_route)["edges"]] == ["read"])
+    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and [e["action"] for e in uge_graph_current(uge_graph_route)["edges"]] == ["read"]) timeout 4.0
     click id "graph_edge_0"
-    assert eval (uge_graph_interaction_view(uge_graph_route)["records"][0]["text"] == "RECORD_READ_BODY" and uge_graph_interaction_view(uge_graph_route)["notes"][0]["title"] == "NOTE_UNLOCKED" and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is True)
+    assert eval (uge_graph_interaction_view(uge_graph_route)["records"][0]["text"] == "RECORD_READ_BODY" and uge_graph_interaction_view(uge_graph_route)["notes"][0]["title"] == "NOTE_UNLOCKED" and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is True) timeout 4.0
     keysym "rollback"
     assert screen "uge_graph_reader" timeout 4.0
-    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False)
+    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False) timeout 4.0
     click id "graph_edge_0"
-    assert eval (uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is True)
+    assert eval (uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is True) timeout 4.0
     click id "graph_load"
     assert screen "uge_graph_reader" timeout 4.0
-    assert eval (len(uge_graph_route) == 3 and uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_AB [literal] {b}literal{/b}" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 45 and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False)
+    assert eval (len(uge_graph_route) == 3 and uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_AB [literal] {b}literal{/b}" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 45 and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False) timeout 4.0
     click id "graph_story"
     click id "graph_back"
-    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and len(uge_graph_route) == 2)
+    assert eval (uge_graph_current(uge_graph_route)["display"]["type"] == "choice" and len(uge_graph_route) == 2) timeout 4.0
     click id "graph_edge_1"
-    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_BA" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50 and uge_graph_interaction_view(uge_graph_route)["evidence"] == [])
+    assert eval (uge_graph_current(uge_graph_route)["display"]["text"] == "ORDER_BA" and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50 and uge_graph_interaction_view(uge_graph_route)["evidence"] == []) timeout 4.0
     click id "graph_edge_0"
-    assert eval ([e["action"] for e in uge_graph_current(uge_graph_route)["edges"]] == ["leave"])
+    assert eval ([e["action"] for e in uge_graph_current(uge_graph_route)["edges"]] == ["leave"]) timeout 4.0
     click id "graph_edge_0"
     click id "graph_edge_0"
     click id "graph_edge_0"
     assert id "graph_end" timeout 4.0
-    assert eval (uge_graph_current(uge_graph_route)["position"]["ended"] and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False)
+    assert eval (uge_graph_current(uge_graph_route)["position"]["ended"] and uge_graph_current(uge_graph_route)["position"]["state"]["gate"] is False) timeout 4.0
     click id "graph_restart"
     assert id "graph_body" timeout 4.0
-    assert eval (len(uge_graph_route) == 1 and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50)
+    assert eval (len(uge_graph_route) == 1 and uge_graph_current(uge_graph_route)["position"]["rpg"]["actors"]["hero"]["coins"] == 50) timeout 4.0
 '''
 
 def run():

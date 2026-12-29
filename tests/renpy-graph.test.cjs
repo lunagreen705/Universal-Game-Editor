@@ -68,7 +68,7 @@ test('RenPy Graph uses exact base graph/core transitions + RPG and interaction b
  const script=files['game/uge_graph_runtime.rpy'];
  assert(script.includes('call screen uge_graph_reader'));assert(script.includes('uge_graph_command(uge_graph_route, _return)'));
  assert(script.includes('label after_load:'));assert(script.includes('uge_graph_validate_route(uge_graph_route)'));
- assert(script.includes('substitute False'));assert(script.includes('text_substitute False'));
+ assert(script.includes('substitute False'));assert(script.includes('text uge_graph_literal(edge["label"]) substitute False'));
  for(const marker of ['never_execute','ORDER_AB','CLUE_BODY','RECORD_READ_BODY','Typed record'])assert(!script.includes(marker),'authored text leaked into source');
  for(const marker of ['HIDDEN_TITLE_NEVER_SHIP','HIDDEN_BODY_NEVER_SHIP','LOCKED_TITLE_NEVER_SHIP','LOCKED_BODY_NEVER_SHIP','SECRET_TITLE_NEVER_SHIP','SECRET_BODY_NEVER_SHIP'])assert(!JSON.stringify(g).includes(marker),'unreachable secret text leaked');
  assert(JSON.stringify(g.nodes[g.entry].interactionView).includes('traceOrder'));

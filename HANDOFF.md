@@ -1,7 +1,7 @@
 # 開發交接
 
-- 版本：0.10.0
-- 本版：逐頁授權自由玩家指令與 Web v2 路線存讀；可選 RPG 職業成長、獎勵、技能學習及冷卻；作者連貫性、固定結局、正文 SHA-256 原稿錨點、失敗最短見證；Ren’Py 獨立狀態圖；Unity/Unreal RPG、互動與型別資料表；跨引擎既有文字路線橋接擴充。
-- 0.9 驗收：[三平台及真實離線 Chromium](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52450794416) 全通過。Ren’Py 原影音 50ms [Windows/Linux](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52449219370) 已驗；Godot 4.8 四組原生 headless 0.9 已驗。0.10 本機 C++17、Node、Python parity 及 Chromium 驗收；遠端 QA 尚待核對。
-- 限制：Ren’Py Graph 是獨立無影音的狀態圖，Python parity 已驗、實際 SDK 待確認；Unity/Unreal Ed​​itor 尚未原生編譯與封裝（純 C++17 已驗，Unity C# 尚待合法工具）；自由玩家命令暫限 Web/獨立試玩，非全路線窮盡證明；通用舊版存檔不丟棄玩家指令，明確拒絕動態專案。Godot 靜態影音不保證音訊樣本播放位置，定時／單次音效待做。
-- 下一步：完成原生 SDK QA、各平台影音進一步能力、完整可遷移來源語義與明確相容範圍。IWT/Venus 原始倉庫不改動。私人 ZIP 非公開發布。
+- 版本：0.11.0
+- 本版：離線多專案工作區／核准快照封包復原；角色立繪組件、姿勢／表情／服裝造型與明確 cue 插入；RPG 世界有向圖、日程與實際快照旅行試算；Web 完整核准語系切換（不影響原始路線/玩法/存檔）；Godot 4.8 50ms 定時視覺及既有靜態音軌；Venus 部分可明確等價規則選取與獨立候選。
+- 驗收：0.10 [三平台及離線 Chromium QA](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52452311921) 通過。0.11 本機 Node、獨立真實 Chromium、新工作台整合、Godot 定時視覺原生與既有回歸；遠端待驗。Ren’Py Graph 已通過 emitted Python 語義對照及 [Ren’Py 8.6.2 Windows/Linux SDK 原生互動、回退與存讀測試](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52453215323)；修正原生按鈕文字與可點擊佈局。
+- 限制：Unity 原生 C#／Unity Editor、Unreal Editor 封裝仍待合法 SDK；C++17 runtime 實測。自由玩家指令僅 Web／獨立試玩；其他引擎拒絕。Godot 20Hz 視覺、立即循環 PCM WAV，延時／單次音效、精確音訊游標待做。Venus 規則轉換不是完整遊戲移植；不猜測任意動態表達式。未插入的作者組件不進遊戲，產生執行副本須明確核准。庫不含使用者遊戲或原稿。
+- 下一步：其餘各平台影音、原生功能延伸、完整來源語義對照及發行準備。舊兩遊戲倉庫不改動。私人 ZIP 非公開發布。

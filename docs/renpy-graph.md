@@ -38,3 +38,5 @@ Native `FileSave/FileLoad` 存檔以專案 ID 及 adapter 修訂隔離目錄。 
 - `python tests/renpy_graph_native.py <SDK 路徑>`：完整生成 Ren’Py 專案的 lint 與 native Testcase，開啟實際閱讀畫面、點選 route edges、揭露 projection/讀取 table 頁、測試括號與花括號字面文字、AB/BA 作者變體與 RPG/交易分歧、choice gated action、原生 rollback、native Save/Load、Back／Restart。SDK 尚未在本機安裝；新增 SDK Windows/Linux 驗收等待私有遠端 native CI，不能提前宣稱通過。
 
 原生 API 參照：[File access](https://renpy.org/doc/html/file_python.html)、[Screen Language](https://renpy.org/doc/html/screens.html)、[Text](https://renpy.org/doc/html/text.html)、[Saving/Loading/Rollback](https://renpy.org/doc/html/save_load_rollback.html)、[Automated Testing](https://renpy.org/doc/html/testcases.html)。
+
+0.11 原生修正：作者選項及表格名稱使用非插值的 text 子節點；選項／表格分頁按鈕不放進可拖曳 viewport。Windows/Linux Ren’Py 8.6.2 真實 SDK lint、原生互動、存讀與回退雙平台通過（[QA](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52453215323)）。
