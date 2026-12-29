@@ -223,7 +223,7 @@ screen uge_graph_reader():
             if tab == "story":
                 viewport:
                     xfill True
-                    ysize 555
+                    ysize (360 if display["type"] == "choice" else 450)
                     scrollbars "vertical"
                     mousewheel True
                     draggable True
@@ -238,17 +238,24 @@ screen uge_graph_reader():
                             text "Choose a path."
                         elif display["type"] == "end":
                             text "End." id "graph_end"
-                        if len(uge_graph_route) >= UGE_GRAPH_MAX_HISTORY:
-                            text "Route history limit reached. Back or restart."
-                        for index, edge in enumerate(view["edges"]):
-                            if display["type"] == "choice":
+                if len(uge_graph_route) >= UGE_GRAPH_MAX_HISTORY:
+                    text "Route history limit reached. Back or restart."
+                if display["type"] == "choice":
+                    viewport:
+                        xfill True
+                        ysize 150
+                        scrollbars "vertical"
+                        mousewheel True
+                        vbox:
+                            spacing 6
+                            for index, edge in enumerate(view["edges"]):
                                 button:
                                     action Return(("edge", edge["action"]))
                                     sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY)
                                     id ("graph_edge_" + str(index))
                                     text uge_graph_literal(edge["label"]) substitute False
-                            else:
-                                textbutton "Next" action Return(("edge", edge["action"])) sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY) id ("graph_edge_" + str(index))
+                elif view["edges"]:
+                    textbutton "Next" action Return(("edge", view["edges"][0]["action"])) sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY) id "graph_edge_0"
             elif tab == "state" or tab == "interaction":
                 $ panel = uge_graph_panel(uge_graph_route, tab, panel_page)
                 hbox:
