@@ -1,2 +1,13 @@
-# Universal-Game-Editor
-Offline, engine-agnostic game authoring editor and export adapters.
+# Universal Game Editor（暫名）
+
+獨立、引擎無關的遊戲內容製作工具。吸收 IWT Editor 與《維納斯之夢》編輯器的完整功能優點，重新設計通用模型，而非把兩套程式嵌入第三個介面。現有兩個遊戲倉庫不改動。
+
+## 0.1.0 開發起點
+
+直接開啟 `index.html`，無需網路或安裝套件。建立場次、頁面、角色、旗標、分支及效果，檢核、試讀、匯入／另存通用 JSON。另提供 Ren’Py 基礎文字與條件分支 RPY 輸出。這是初版可用核心，不是完整替代現有兩套編輯器。
+
+`node tests/core.test.cjs`：核心與基礎輸出器測試。
+
+[功能吸收矩陣](docs/feature-matrix.md) · [架構與分期](docs/architecture.md)
+
+原始專案與輸出物分離；任何尚未支援的引擎能力應明確報錯，不默默丟資料。Godot、Unity、Unreal 及網頁完整輸出器均列為後續項目，不能視為已驗收。
