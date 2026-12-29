@@ -1,6 +1,6 @@
 (function(root,f){const api=f(typeof module==='object'?require('./core.js'):root.UGE,typeof module==='object'?require('./direction.js'):root.UGEDirection,typeof module==='object'?require('./renpy-graph-av.js'):root.UGERenpyGraphAV,typeof module==='object'?require('./godot-adapter.js'):root.UGEGodot);if(typeof module==='object')module.exports=api;else root.UGERenpyGraphAVAudio=api;})(globalThis,function(C,D,A,G){
 'use strict';
-const FORMAT='uge-renpy-graph-av-audio',AUDIO_RUNTIME_REVISION='2',MAX_WAV=16*1024*1024,MAX_MEDIA=32*1024*1024,MAX_SECONDS=30,encoder=new TextEncoder();
+const FORMAT='uge-renpy-graph-av-audio',AUDIO_RUNTIME_REVISION='3',MAX_WAV=16*1024*1024,MAX_MEDIA=32*1024*1024,MAX_SECONDS=30,encoder=new TextEncoder();
 const loops=['bgm','ambience'],transients=['sfx','voice'],channels=[...loops,...transients];
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x),ascii=(a,i,t)=>[...t].every((c,k)=>a[i+k]===c.charCodeAt(0)),u16=(a,i)=>a[i]+a[i+1]*256,u32=(a,i)=>a[i]+a[i+1]*256+a[i+2]*65536+a[i+3]*16777216;
 function wavInfo(b){
@@ -114,41 +114,78 @@ const AUDIO_PY=`
             out.extend(c for c in node["audioCommands"] if c["channel"] in UGE_AUDIO_TRANSIENTS)
         return uge_copy.deepcopy(out)
 
-    # Ren'Py native load can reinstate audio while restoring its saved
-    # interaction context. Authorization is process-local, not in the save.
-    UGE_AUDIO_PERMISSION_KEY = "uge_graph_audio_transient_permissions"
+    import os as uge_slot_os
+    import tempfile as uge_slot_tempfile
+    import stat as uge_slot_stat
+    UGE_AUDIO_SLOT_NAME = "uge-audio-route-slot.json"
 
-    def uge_graph_audio_permission(channel, allowed):
-        permissions = renpy.session.setdefault(UGE_AUDIO_PERMISSION_KEY, {})
-        permissions[channel] = bool(allowed)
+    def uge_graph_audio_slot_path():
+        # Native configured save namespace; fixed adapter-owned name.
+        root = renpy.config.savedir
+        if not isinstance(root, str) or not root:
+            raise ValueError("Save directory not available")
+        return uge_slot_os.path.join(root, UGE_AUDIO_SLOT_NAME)
 
-    def uge_graph_audio_disarm():
-        for ch in UGE_AUDIO_TRANSIENTS:
-            uge_graph_audio_permission(ch, False)
-            renpy.music.set_volume(0.0, delay=0, channel="uge_graph_" + ch)
-            renpy.music.stop(channel="uge_graph_" + ch, fadeout=0)
+    def uge_graph_audio_slot_exists():
+        try:
+            path = uge_graph_audio_slot_path()
+            info = uge_slot_os.lstat(path)
+            return uge_slot_stat.S_ISREG(info.st_mode) and info.st_size <= UGE_GRAPH_MAX_SAVE_BYTES
+        except (OSError, ValueError):
+            return False
 
-    def uge_graph_audio_guard():
-        permissions = renpy.session.get(UGE_AUDIO_PERMISSION_KEY, {})
-        for ch in UGE_AUDIO_TRANSIENTS:
-            channel = "uge_graph_" + ch
-            if not permissions.get(ch, False) and renpy.music.get_playing(channel=channel) is not None:
-                renpy.music.set_volume(0.0, delay=0, channel=channel)
-                renpy.music.stop(channel=channel, fadeout=0)
+    def uge_graph_audio_write_slot(route):
+        data = uge_graph_save_text(route).encode("utf-8")
+        path = uge_graph_audio_slot_path()
+        folder = uge_slot_os.path.dirname(path)
+        uge_slot_os.makedirs(folder, exist_ok=True)
+        temp = None
+        try:
+            # A failed write cannot truncate an existing valid slot.
+            with uge_slot_tempfile.NamedTemporaryFile(dir=folder, prefix=".uge-route-", delete=False) as handle:
+                temp = handle.name
+                handle.write(data)
+                handle.flush()
+                uge_slot_os.fsync(handle.fileno())
+            uge_slot_os.replace(temp, path)
+            temp = None
+        finally:
+            if temp is not None:
+                try:
+                    uge_slot_os.unlink(temp)
+                except OSError:
+                    pass
+
+    def uge_graph_audio_read_slot():
+        path = uge_graph_audio_slot_path()
+        if not uge_graph_audio_slot_exists():
+            raise ValueError("Save missing, invalid, or too large")
+        with open(path, "rb") as handle:
+            raw = handle.read(UGE_GRAPH_MAX_SAVE_BYTES + 1)
+        if len(raw) > UGE_GRAPH_MAX_SAVE_BYTES:
+            raise ValueError("Save too large")
+        return uge_graph_restore_text(raw.decode("utf-8"))
+
+    def uge_graph_audio_save_ui(route):
+        try:
+            uge_graph_audio_write_slot(route)
+            renpy.notify("Story route saved.")
+        except (OSError, UnicodeError, ValueError):
+            renpy.notify("Could not save story route.")
+
+    def uge_graph_audio_load_ui():
+        try:
+            return uge_graph_audio_read_slot()
+        except (OSError, UnicodeError, ValueError):
+            renpy.notify("Could not load story route.")
+            return None
 
     def uge_graph_audio_apply(route, mode):
-        if mode != "forward":
-            uge_graph_audio_disarm()
         for a in uge_graph_audio_plan(route, mode):
             channel = "uge_graph_" + a["channel"]
             if a["type"] == "audio.stop":
-                if a["channel"] in UGE_AUDIO_TRANSIENTS:
-                    uge_graph_audio_permission(a["channel"], False)
-                    renpy.music.set_volume(0.0, delay=0, channel=channel)
                 renpy.music.stop(channel=channel, fadeout=0)
             elif a["type"] == "audio.play":
-                if a["channel"] in UGE_AUDIO_TRANSIENTS:
-                    uge_graph_audio_permission(a["channel"], True)
                 renpy.music.stop(channel=channel, fadeout=0)
                 renpy.music.set_volume(a["volume"], delay=0, channel=channel)
                 renpy.music.play(uge_graph["audioMedia"][a["asset"]]["path"], channel=channel, loop=a["loop"], fadeout=0, fadein=0)
@@ -161,16 +198,14 @@ const REGISTER=`
 # Rollback uses the exact graph Back button: disable RenPy historical rollback
 # so that its automatic music-history restoration cannot replay transient cues.
 define config.rollback_enabled = False
+define config.save = False
+define config.has_autosave = False
+define config.has_sync = False
 init -1 python:
     renpy.music.register_channel("uge_graph_bgm", mixer="music", loop=True)
     renpy.music.register_channel("uge_graph_ambience", mixer="music", loop=True)
     renpy.music.register_channel("uge_graph_sfx", mixer="sfx", loop=False)
     renpy.music.register_channel("uge_graph_voice", mixer="voice", loop=False)
-
-init 10 python:
-    config.before_load_callbacks.append(uge_graph_audio_disarm)
-    config.interact_callbacks.append(uge_graph_audio_guard)
-    config.periodic_callbacks.append(uge_graph_audio_guard)
 `;
 function compile(p,options={}){
  const graph=buildGraph(p,options),m=partition(p,options),base=A.compile(visualProject(p),{media:m.visual});let r=base['game/uge_graph_runtime.rpy'];
@@ -178,10 +213,30 @@ function compile(p,options={}){
  replace('"uge-renpy-graph-av" or uge_graph.get','"'+FORMAT+'" or uge_graph.get');
  replace('\ndefault uge_graph_route',AUDIO_PY+'\ndefault uge_graph_route');
  replace('    $ uge_graph_save_revision = uge_graph["revision"]','    $ uge_graph_save_revision = uge_graph["revision"]\n    $ uge_graph_audio_apply(uge_graph_route, "start")');
- replace('    $ uge_graph_route = uge_graph_command(uge_graph_route, _return)','    $ uge_graph_route = uge_graph_command(uge_graph_route, _return)\n    $ uge_graph_audio_apply(uge_graph_route, "forward" if _return[0] == "edge" else "start" if _return[0] == "restart" else "restore")');
- replace('    $ uge_graph_validate_route(uge_graph_route)\n    return','    $ uge_graph_validate_route(uge_graph_route)\n    $ uge_graph_audio_apply(uge_graph_route, "restore")\n    $ renpy.block_rollback()\n    $ renpy.set_return_stack([])\n    $ renpy.hide_screen("uge_graph_reader")\n    jump uge_graph_loop');
+ replace('    $ uge_graph_route = uge_graph_command(uge_graph_route, _return)',`    if _return == ("load_slot", None):
+        $ uge_graph_loaded_route = uge_graph_audio_load_ui()
+        if uge_graph_loaded_route is not None:
+            $ uge_graph_route = uge_graph_loaded_route
+            $ uge_graph_audio_apply(uge_graph_route, "restore")
+    else:
+        $ uge_graph_route = uge_graph_command(uge_graph_route, _return)
+        $ uge_graph_audio_apply(uge_graph_route, "forward" if _return[0] == "edge" else "start" if _return[0] == "restart" else "restore")`);
+ replace('textbutton "Save" action FileSave(1, confirm=False)', 'textbutton "Save" action Function(uge_graph_audio_save_ui, uge_graph_route)');
+ replace('textbutton "Load" action FileLoad(1, confirm=False) sensitive FileLoadable(1)', 'textbutton "Load" action Return(("load_slot", None)) sensitive uge_graph_audio_slot_exists()');
+ replace('label after_load:\n    if uge_graph_save_revision != uge_graph["revision"]:\n        $ renpy.error("Incompatible UGE graph save revision")\n    $ uge_graph_validate_route(uge_graph_route)\n    return',`label after_load:
+    $ renpy.error("Native saves are disabled. Use the story JSON slot.")
+    return
+
+label uge_graph_start_from_slot:
+    $ uge_graph_loaded_route = uge_graph_audio_load_ui()
+    if uge_graph_loaded_route is None:
+        jump start
+    $ uge_graph_route = uge_graph_loaded_route
+    $ uge_graph_save_revision = uge_graph["revision"]
+    $ uge_graph_audio_apply(uge_graph_route, "restore")
+    jump uge_graph_loop`);
  const old=JSON.parse(base['game/uge_graph.json']).revision;
- const out={...base,'game/uge_graph.json':JSON.stringify(graph),'game/uge_graph_runtime.rpy':r,'game/uge_graph_shell.rpy':base['game/uge_graph_shell.rpy'].replace(old,graph.revision).replace('UGE-graph-av1','UGE-graph-av-audio'+AUDIO_RUNTIME_REVISION)+REGISTER,'README.txt':'Isolated RenPy AV Audio exact narrative graph. Immediate PCM WAV BGM/ambience loops and one-shot SFX/voice; visual PNG and 50ms direction; route Back/load restore loops but never explicitly replay old one-shots. Native engine historical rollback disabled; use Graph Back. No sample-accurate timing. SDK not included.\n'};
+ const out={...base,'game/uge_graph.json':JSON.stringify(graph),'game/uge_graph_runtime.rpy':r,'game/uge_graph_shell.rpy':base['game/uge_graph_shell.rpy'].replace(old,graph.revision).replace('UGE-graph-av1','UGE-graph-av-audio'+AUDIO_RUNTIME_REVISION).replace('textbutton "Load" action FileLoad(1, confirm=False) sensitive FileLoadable(1)','textbutton "Load" action Start("uge_graph_start_from_slot") sensitive uge_graph_audio_slot_exists()')+REGISTER,'README.txt':'Isolated RenPy AV Audio exact narrative graph. Immediate PCM WAV BGM/ambience loops and one-shot SFX/voice; visual PNG and 50ms direction; route Back/load restore loops but never explicitly replay old one-shots. Native engine historical rollback and native pickle saves disabled; use Graph Back and single atomic route JSON slot. No sample-accurate timing. SDK not included.\n'};
  for(const a of m.audio)out['game/'+a.path]=a.bytes;
  return out;
 }

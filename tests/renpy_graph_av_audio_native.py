@@ -11,8 +11,9 @@ def parity(project):
         def get_playing(self,channel):return self.playing.get(channel)
         def set_volume(self,value,**kw):self.calls.append(('volume',value,kw))
     class Renpy:
-        session={}
+        config=type('Config',(),{'savedir':str(project/'test-saves')})()
         music=Music()
+        def notify(self,message):pass
         def open_file(self,name):return io.BytesIO((project/'game'/name).read_bytes())
     renpy=Renpy();script=(project/'game/uge_graph_runtime.rpy').read_text(encoding='utf8')
     source=textwrap.dedent(script.split('init python:\n',1)[1].split('\ndefault uge_graph_route',1)[0])
@@ -37,21 +38,26 @@ def parity(project):
                 assert command['volume']==value['volume'];assert command.get('asset')==value['asset']
             renpy.music.calls.clear();ns['uge_graph_audio_apply'](restored,'restore')
             assert not any(call[0]=='play' and call[-1]['channel'] in ('uge_graph_sfx','uge_graph_voice') for call in renpy.music.calls)
-            # Simulate native context resurrection after after_load; guard must
-            # stop unauthorized backend tracks and allow legitimate next cue.
-            renpy.music.playing['uge_graph_voice']='resurrected.wav'
-            ns['uge_graph_audio_guard']()
-            assert renpy.music.get_playing('uge_graph_voice') is None
+            ns['uge_graph_audio_write_slot'](route)
+            assert ns['uge_graph_audio_slot_exists']() and ns['uge_graph_audio_read_slot']()==route
             if index:
                 previous=ns['uge_graph_back'](route)
                 assert ns['uge_graph_current'](previous)['audioLoops']==steps[index-1]['audioLoops']
             ns['uge_graph_audio_plan'](route,'restore').clear()
         assert ns['uge_graph_current'](route)['position']['ended']
     ns['uge_graph_audio_apply']([graph['entry']],'start')
-    ns['uge_graph_audio_guard']()
     assert renpy.music.get_playing('uge_graph_sfx')=='uge_media/sound.wav'
     start=ns['uge_graph_audio_plan']([graph['entry']],'start')
     assert any(x['channel']=='sfx' and x['type']=='audio.play' for x in start)
+    path=Path(ns['uge_graph_audio_slot_path']())
+    keep=path.read_bytes()
+    try:ns['uge_graph_audio_write_slot'](['forged'])
+    except ValueError:pass
+    else:raise AssertionError('forged route was saved')
+    assert path.read_bytes()==keep
+    path.write_text('{"format":"uge-renpy-route","format":"bad"}')
+    assert ns['uge_graph_audio_load_ui']() is None
+    path.write_bytes(keep)
     assert graph==original
     print('OK emitted Python audio graph: exact loop state and original Core routes, forward/restore/restart plan, no transient replay on restore or rollback.')
 
@@ -66,7 +72,7 @@ testcase uge_graph_av_audio_native:
     assert eval (renpy.music.get_playing(channel="uge_graph_ambience") == "uge_media/ambient.wav") timeout 4.0
     assert eval (renpy.music.get_playing(channel="uge_graph_voice") == "uge_media/voice.wav") timeout 4.0
     click id "graph_save"
-    assert eval FileLoadable(1) timeout 4.0
+    assert eval (uge_graph_audio_slot_exists() and uge_graph_audio_read_slot() == uge_graph_route) timeout 4.0
     click id "graph_edge_0"
     click id "graph_edge_0"
     assert eval (uge_graph_interaction_view(uge_graph_route)["records"][0]["text"] == "RECORD_READ_BODY") timeout 4.0
