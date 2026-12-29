@@ -197,6 +197,8 @@ screen uge_graph_reader():
     default panel_page = 0
     default table_key = None
     default row_page = 0
+    default choice_page = 0
+    default table_list_page = 0
     $ view = uge_graph_reader_view(uge_graph_route)
     $ display = view["display"]
     add Solid("#131c24")
@@ -223,7 +225,7 @@ screen uge_graph_reader():
             if tab == "story":
                 viewport:
                     xfill True
-                    ysize (360 if display["type"] == "choice" else 450)
+                    ysize (300 if display["type"] == "choice" else 450)
                     scrollbars "vertical"
                     mousewheel True
                     draggable True
@@ -241,19 +243,19 @@ screen uge_graph_reader():
                 if len(uge_graph_route) >= UGE_GRAPH_MAX_HISTORY:
                     text "Route history limit reached. Back or restart."
                 if display["type"] == "choice":
-                    viewport:
-                        xfill True
-                        ysize 150
-                        scrollbars "vertical"
-                        mousewheel True
-                        vbox:
-                            spacing 6
-                            for index, edge in enumerate(view["edges"]):
-                                button:
-                                    action Return(("edge", edge["action"]))
-                                    sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY)
-                                    id ("graph_edge_" + str(index))
-                                    text uge_graph_literal(edge["label"]) substitute False
+                    $ first_edge = min(choice_page * 3, ((len(view["edges"]) - 1) // 3) * 3)
+                    $ first_edge = max(0, first_edge)
+                    for index, edge in enumerate(view["edges"][first_edge:first_edge+3], first_edge):
+                        button:
+                            action Return(("edge", edge["action"]))
+                            sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY)
+                            id ("graph_edge_" + str(index))
+                            text uge_graph_literal(edge["label"]) substitute False size 22
+                    if len(view["edges"]) > 3:
+                        hbox:
+                            spacing 12
+                            textbutton "Previous choices" action SetScreenVariable("choice_page", max(0, first_edge // 3 - 1)) sensitive (first_edge > 0)
+                            textbutton "Next choices" action SetScreenVariable("choice_page", first_edge // 3 + 1) sensitive (first_edge + 3 < len(view["edges"]))
                 elif view["edges"]:
                     textbutton "Next" action Return(("edge", view["edges"][0]["action"])) sensitive (len(uge_graph_route) < UGE_GRAPH_MAX_HISTORY) id "graph_edge_0"
             elif tab == "state" or tab == "interaction":
@@ -272,19 +274,18 @@ screen uge_graph_reader():
                     text uge_graph_literal(panel["text"]) substitute False id "graph_panel"
             elif tab == "tables":
                 if table_key is None:
-                    viewport:
-                        xfill True
-                        ysize 510
-                        scrollbars "vertical"
-                        mousewheel True
-                        draggable True
-                        vbox:
-                            spacing 8
-                            for index, table in enumerate(uge_graph_tables()):
-                                button:
-                                    action [SetScreenVariable("table_key", table["id"]), SetScreenVariable("row_page", 0), SetScreenVariable("panel_page", 0)]
-                                    id ("graph_table_" + str(index))
-                                    text uge_graph_literal(table["name"] + " (" + table["id"] + ")") substitute False
+                    $ available_tables = uge_graph_tables()
+                    $ first_table = max(0, min(table_list_page * 7, ((len(available_tables)-1)//7)*7))
+                    for index, table in enumerate(available_tables[first_table:first_table+7], first_table):
+                        button:
+                            action [SetScreenVariable("table_key", table["id"]), SetScreenVariable("row_page", 0), SetScreenVariable("panel_page", 0)]
+                            id ("graph_table_" + str(index))
+                            text uge_graph_literal(table["name"] + " (" + table["id"] + ")") substitute False size 22
+                    if len(available_tables) > 7:
+                        hbox:
+                            spacing 12
+                            textbutton "Previous tables" action SetScreenVariable("table_list_page", max(0, first_table//7-1)) sensitive (first_table > 0)
+                            textbutton "Next tables" action SetScreenVariable("table_list_page", first_table//7+1) sensitive (first_table+7 < len(available_tables))
                 else:
                     $ panel = uge_graph_table_text_slice(table_key, row_page, panel_page)
                     hbox:
