@@ -13,5 +13,15 @@ with tempfile.TemporaryDirectory() as t,sync_playwright() as p:
     out=folder/'project.json';saved.value.save_as(out);data=json.loads(out.read_text());assert len(data['scenes'])==2 and len(data['characters'])==1 and len(data['variables'])==1
     with page.expect_download() as saved:page.locator('#rp').click()
     rpy=folder/'draft.rpy';saved.value.save_as(rpy);assert 'label start:' in rpy.read_text()
+    page.locator('#addAsset').click()
+    page.locator('#assets label').filter(has_text='專案相對路徑').locator('input').fill('assets/test.png');page.locator('#assets label').filter(has_text='專案相對路徑').locator('input').press('Tab')
+    page.locator('#assets label').filter(has_text='審核狀態').locator('select').select_option('approved')
+    page.locator('#addTable').click();page.locator('#tables').get_by_role('button',name='新增文字欄位').click();page.locator('#tables').get_by_role('button',name='新增資料列').click()
+    with page.expect_download() as saved:page.locator('#save').click()
+    catfile=folder/'catalog.json';saved.value.save_as(catfile);data=json.loads(catfile.read_text());assert data['assets'][0]['status']=='approved' and len(data['tables'][0]['columns'])==1 and len(data['tables'][0]['rows'])==1
+    assert '結構有效' in page.locator('#report').inner_text() or '空白台詞' in page.locator('#report').inner_text()
+    page.on('dialog',lambda d:d.accept())
+    page.locator('#file').set_input_files(str(catfile));page.wait_for_function("document.querySelector('#assets input').value === '新素材'")
+    assert page.locator('#assets select').last.input_value()=='approved'
     assert not errors,errors;browser.close()
 print('OK browser editor: edit scenes, character and state, branch, preview/back, route validation, JSON and RenPy export.')
