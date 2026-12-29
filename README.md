@@ -35,6 +35,8 @@
 
 ## 驗收與命令列
 
+[0.13 最終跨平台 QA 全通過](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52456252374)；73 項核心測試、25 套離線 Chromium、ZIP 與各原生引擎的獨立驗收證據見 [驗收清單](docs/acceptance.md)。
+
 - `node --test`：核心、各 adapter、存檔及資料契約。
 - `python tests/browser_test.py`、`python tests/workbench_browser.py`：需已安裝 Playwright／Chromium。完整測試清單見 `.github/workflows/qa.yml`。
 - `node tools/export.cjs --engine web --project /path/story.json --output /another-folder/game.html`：離線引擎輸出；需相容 Node.js，素材使用 `--media-root`，輸出須與來源分離。

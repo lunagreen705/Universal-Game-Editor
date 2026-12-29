@@ -24,3 +24,11 @@
 4. 按實際故事需要新增其他通用能力；現有固定圖平台不假裝支援所有自由 RPG／玩家輸入、所有影音格式、任意腳本或任意引擎。
 
 目前版本的可操作範圍已形成同一套通用離線工作流，後續不宜僅堆疊模組名稱而犧牲作者使用性。
+
+## 最終驗收證據（0.13.0）
+
+- [Windows/macOS/Linux 73 項 Node 與 25 套真實離線 Chromium](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52456252374)：全部通過（已驗程式 commit dba2b27）。
+- [Ren’Py 8.6.2 Windows/Linux 含 Graph AV Audio](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52455658697)：全部通過，包含真實 JSON 路線存讀與固定音效復原。
+- [Unity 獨立 .NET 8 Runtime](https://github.com/lunagreen705/Universal-Game-Editor/actions/runs/52454827949)：編譯執行成功，非 Unity Editor。
+- Godot 4.8 基礎／RPG／敘事互動、靜態和定時視覺、定時音訊及原生閱讀器各於本機實際執行通過。C++17 Runtime 在 Linux/Windows CI 實際編譯和執行。
+- 私人 ZIP 含固定版本及逐檔 SHA-256，非公開遊戲發行。
