@@ -1,7 +1,7 @@
 """Offline runtime locale switching; author strings only, route and preferences separate."""
 import json,os,subprocess,tempfile
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 
 ROOT=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
     page.locator('#quick-save').click();assert page.evaluate('(k)=>localStorage.getItem(k)',before)==saved
     selector.select_option('en')
     page.locator('#reader-backlog summary').click()
-    page.wait_for_function("document.querySelector('#reader-log').innerText.includes('Now I know')")
+    expect(page.locator('#reader-log')).to_contain_text('Now I know',timeout=5000)
     page.reload();assert selector.input_value()=='en'
     page.locator('#quick-load').click();assert page.locator('#body').inner_text()=='Now I know'
     page.locator('#choices').get_by_role('button',name='下一頁',exact=True).click()
