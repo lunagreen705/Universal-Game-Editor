@@ -24,8 +24,8 @@ function pyRoundTrip(files,raw,graphText){
  const script=files['game/uge_graph_runtime.rpy'];
  const init=script.split('init python:\n')[1].split(/\n(?=default |screen |label )/)[0];
  const dedent=init.split('\n').map(line=>line.startsWith('    ')?line.slice(4):line).join('\n');
- const code='import sys,json,io,tempfile,types,pathlib\npayload=json.load(sys.stdin)\nclass Renpy:\n def open_file(self,name): return io.BytesIO(payload["graph"].encode("utf-8"))\nrenpy=Renpy()\n'+dedent+'\nroute=uge_graph_restore_text(payload["raw"])\nif "uge_graph_audio_write_slot" in globals():\n with tempfile.TemporaryDirectory() as folder:\n  renpy.config=types.SimpleNamespace(savedir=folder)\n  uge_graph_audio_write_slot(route)\n  assert uge_graph_audio_read_slot()==route\n  print(pathlib.Path(uge_graph_audio_slot_path()).read_text(encoding="utf-8"))\nelse: print(uge_graph_save_text(route))\n';
- const res=spawnSync('python3',['-c',code],{input:JSON.stringify({graph:graphText,raw}),encoding:'utf8'});
+ const code='import sys,json,io,tempfile,types,pathlib\npayload=json.load(sys.stdin.buffer)\nclass Renpy:\n def open_file(self,name): return io.BytesIO(payload["graph"].encode("utf-8"))\nrenpy=Renpy()\n'+dedent+'\nroute=uge_graph_restore_text(payload["raw"])\nif "uge_graph_audio_write_slot" in globals():\n with tempfile.TemporaryDirectory() as folder:\n  renpy.config=types.SimpleNamespace(savedir=folder)\n  uge_graph_audio_write_slot(route)\n  assert uge_graph_audio_read_slot()==route\n  sys.stdout.buffer.write(pathlib.Path(uge_graph_audio_slot_path()).read_bytes()+b"\\n")\nelse: sys.stdout.buffer.write(uge_graph_save_text(route).encode("utf-8")+b"\\n")\n';
+ const res=spawnSync('python3',['-c',code],{input:Buffer.from(JSON.stringify({graph:graphText,raw}),'utf8'),encoding:'utf8'});
  assert.equal(res.status,0,res.stderr);assert.deepEqual(JSON.parse(res.stdout),JSON.parse(raw));return res.stdout.trim();
 }
 for(const [engine,adapter,isAV] of [['godot-timed',T,true],['godot-timed-audio',TA,true],['godot-reader',GR,true],['renpy-graph',A,false],['renpy-graph-av',AV,true],['renpy-graph-av-audio',RAA,true]]){
